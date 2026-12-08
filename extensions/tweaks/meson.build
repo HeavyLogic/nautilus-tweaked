@@ -1,13 +1,14 @@
 # extensions/tweaks/meson.build
 
-# Общие исходники (конфиг, лог, remote-хелперы)
+fs = import('fs')
+i18n = import('i18n')
+
 tweaks_common_sources = files(
   'tweaks-config.c',
   'tweaks-log.c',
   'tweaks-remote.c',
 )
 
-# Собираем вспомогательную статическую библиотеку
 tweaks_common_lib = static_library(
   'nautilus-tweaks-common',
   tweaks_common_sources,
@@ -15,7 +16,7 @@ tweaks_common_lib = static_library(
     glib,
     gio,
     gtk,
-    libnautilus_extension_dep,
+    nautilus_extension,
   ],
 )
 
@@ -24,7 +25,6 @@ tweaks_common_dep = declare_dependency(
   include_directories: include_directories('.'),
 )
 
-# 1. Модуль: Actions (Copy Paths, IDE, Root)
 shared_module(
   'nautilus-tweaks-actions',
   files('nautilus-tweaks-actions.c'),
@@ -32,14 +32,13 @@ shared_module(
     glib,
     gio,
     gtk,
-    libnautilus_extension_dep,
+    nautilus_extension,
     tweaks_common_dep,
   ],
   install: true,
   install_dir: extensiondir,
 )
 
-# 2. Модуль: Mount (SFTP, FTP, GVfs)
 shared_module(
   'nautilus-tweaks-mount',
   files(
@@ -50,14 +49,13 @@ shared_module(
     glib,
     gio,
     gtk,
-    libnautilus_extension_dep,
+    nautilus_extension,
     tweaks_common_dep,
   ],
   install: true,
   install_dir: extensiondir,
 )
 
-# 3. Модуль: Permissions (chmod / chown)
 shared_module(
   'nautilus-tweaks-permissions',
   files('nautilus-tweaks-permissions.c'),
@@ -65,14 +63,13 @@ shared_module(
     glib,
     gio,
     gtk,
-    libnautilus_extension_dep,
+    nautilus_extension,
     tweaks_common_dep,
   ],
   install: true,
   install_dir: extensiondir,
 )
 
-# 4. Установка переводов gettext (если папка po существует)
 if fs.is_dir('po')
   i18n.gettext('nautilus-tweaks',
     preset: 'glib',

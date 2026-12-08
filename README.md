@@ -1,3 +1,16 @@
+# 1. Сборка с системными путями Arch Linux (сразу с локализацией и расширениями)
+meson setup build \
+  --prefix=/usr \
+  -D selinux=disabled \
+  -D docs=false \
+  -D tests=none
+
+# 2. Компиляция
+meson compile -C build
+
+# 3. Находясь в папке /mnt/Data/Work/Builds/nautilus-tweaked-pkg/
+makepkg -sric
+
 # nautilus
 [![Pipeline status](https://gitlab.gnome.org/GNOME/nautilus/badges/main/pipeline.svg)](https://gitlab.gnome.org/GNOME/nautilus/commits/main)
 [![coverage report](https://gitlab.gnome.org/GNOME/nautilus/badges/main/coverage.svg)](https://gitlab.gnome.org/GNOME/nautilus/commits/main) 

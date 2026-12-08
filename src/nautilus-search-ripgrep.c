@@ -3,6 +3,8 @@
 #include <config.h>
 #include "nautilus-search-ripgrep.h"
 #include "nautilus-search-hit.h"
+#include "nautilus-ui-utilities.h"
+#include "nautilus-file-utilities.h"
 
 #include <string.h>
 #include <signal.h>
