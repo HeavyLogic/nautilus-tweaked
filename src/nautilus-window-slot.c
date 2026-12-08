@@ -3029,7 +3029,9 @@ nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
 {
     g_return_if_fail (NAUTILUS_IS_WINDOW_SLOT (self));
 
-    if (!self->search_visible)
+    gboolean is_search_open = gtk_widget_get_visible (GTK_WIDGET (self->query_editor));
+
+    if (!is_search_open)
     {
         /* 1. Если поиск был закрыт: открываем его в режиме фильтра */
         nautilus_query_editor_set_current_folder_only (self->query_editor, TRUE);

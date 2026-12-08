@@ -475,7 +475,7 @@ nautilus_query_recursive (NautilusQuery *self)
         return FALSE;
     }
 
-    return self->recursive; /* или то, что там возвращалось изначально */
+    return self->recursion_tradeoff != NAUTILUS_SPEED_TRADEOFF_NEVER;
 }
 
 /** Returns: whether recursive search is only enabled for local paths */
