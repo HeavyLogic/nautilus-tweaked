@@ -236,6 +236,8 @@ libnautilus_sources = [
   'nautilus-search-engine-recent.h',
   'nautilus-search-engine-simple.c',
   'nautilus-search-engine-simple.h',
+  'nautilus-search-ripgrep.c',
+  'nautilus-search-ripgrep.h',
   'nautilus-search-hit.c',
   'nautilus-search-hit.h',
   'nautilus-search-popover.c',

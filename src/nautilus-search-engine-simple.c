@@ -21,6 +21,7 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
+#include "nautilus-search-ripgrep.h"
 #include "nautilus-search-engine-simple.h"
 
 #include "nautilus-file-utilities.h"
@@ -210,6 +211,14 @@ start_search (NautilusSearchProvider *provider)
     GCancellable *cancellable = nautilus_search_provider_get_cancellable (self);
     NautilusQuery *query = nautilus_search_provider_get_query (self);
     g_autoptr (GFile) toplevel = nautilus_query_get_location (query);
+
+    /* --- НАШ ПЕРЕХВАТ RIPGREP --- */
+    if (nautilus_search_ripgrep_start (provider, toplevel, query))
+    {
+        return;
+    }
+    /* ----------------------------- */
+
     gboolean local_only = nautilus_query_recursive_local_only (query);
     const char *attributes = nautilus_query_has_mime_types (query)
                              ? STD_ATTRIBUTES_WITH_CONTENT_TYPE

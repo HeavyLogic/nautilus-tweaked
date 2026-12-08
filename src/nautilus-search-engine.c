@@ -10,6 +10,7 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
+#include "nautilus-search-ripgrep.h"
 #include "nautilus-search-engine.h"
 
 #include "nautilus-file-utilities.h"
@@ -89,10 +90,31 @@ search_engine_start_real (NautilusSearchEngine *self)
     self->providers_finished = 0;
 
     self->starting = TRUE;
-    search_engine_start_provider (self->localsearch, self);
-    search_engine_start_provider (self->model, self);
-    search_engine_start_provider (self->recent, self);
-    search_engine_start_provider (self->simple, self);
+
+    g_autoptr (GFile) location = nautilus_query_get_location (self->query);
+    g_autofree char *uri = (location != NULL) ? g_file_get_uri (location) : NULL;
+
+    gboolean is_native = (location != NULL && g_file_is_native (location));
+    gboolean is_sftp = (uri != NULL && g_str_has_prefix (uri, "sftp://"));
+    gboolean is_recent = (uri != NULL && g_str_has_prefix (uri, "recent://"));
+
+    if (is_recent)
+    {
+        search_engine_start_provider (self->recent, self);
+    }
+    else if (is_native || (is_sftp && nautilus_search_ripgrep_is_remote_enabled ()))
+    {
+        /* Локально или SFTP: запускаем ИСКЛЮЧИТЕЛЬНО simple (ripgrep) */
+        search_engine_start_provider (self->simple, self);
+    }
+    else
+    {
+        /* Fallback: Google Drive, SMB, MTP */
+        search_engine_start_provider (self->localsearch, self);
+        search_engine_start_provider (self->model, self);
+        search_engine_start_provider (self->simple, self);
+    }
+
     self->starting = FALSE;
 
     /* Providers could already be finished */
