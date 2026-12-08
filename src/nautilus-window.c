@@ -777,6 +777,19 @@ action_toggle_sidebar (GSimpleAction *action,
 }
 
 static void
+action_toggle_filter (GSimpleAction *action,
+                      GVariant      *state,
+                      gpointer       user_data)
+{
+    NautilusWindow *window = NAUTILUS_WINDOW (user_data);
+
+    if (window->active_slot != NULL)
+    {
+        nautilus_window_slot_toggle_filter_mode (window->active_slot);
+    }
+}
+
+static void
 nautilus_window_set_up_sidebar (NautilusWindow *window)
 {
     nautilus_sidebar_set_open_flags (window->places_sidebar,
@@ -1206,6 +1219,7 @@ const GActionEntry win_entries[] =
     { .name = "go-to-tab", .parameter_type = "i", .state = "0", .change_state = action_go_to_tab },
     { .name = "restore-tab", .activate = action_restore_tab },
     { .name = "toggle-sidebar", .activate = action_toggle_sidebar },
+    { .name = "toggle-filter", .activate = action_toggle_filter },
 };
 
 static void
@@ -1236,7 +1250,8 @@ nautilus_window_initialize_actions (NautilusWindow *window)
     nautilus_application_set_accelerator (app, "win.current-location-menu", "F10");
     nautilus_application_set_accelerator (app, "win.restore-tab", "<shift><control>t");
     nautilus_application_set_accelerator (app, "win.toggle-sidebar", "F9");
-
+    /* НАШ ШОРТКАТ CTRL+E: */
+    nautilus_application_set_accelerator (app, "win.toggle-filter", "<control>e");
     /* Alt+N for the first 9 tabs */
     for (i = 0; i < 9; ++i)
     {

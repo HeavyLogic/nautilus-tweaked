@@ -51,6 +51,8 @@
 #include "nautilus-monitor.h"
 #include "nautilus-ui-utilities.h"
 
+static gboolean g_last_filter_mode = TRUE;
+
 enum
 {
     PROP_ACTIVE = 1,
@@ -876,6 +878,7 @@ nautilus_window_slot_constructed (GObject *object)
     /* We want to keep alive the query editor betwen additions and removals on the
      * UI, specifically when the toolbar adds or removes it */
     g_object_ref_sink (self->query_editor);
+    nautilus_query_editor_set_current_folder_only (self->query_editor, g_last_filter_mode);
 
     self->banner = ADW_BANNER (adw_banner_new (""));
     gtk_box_append (GTK_BOX (self->vbox),
@@ -3019,4 +3022,26 @@ nautilus_window_slot_go_down (NautilusWindowSlot *self)
     g_object_unref (child);
     down_list = g_list_delete_link (down_list, down_list);
     self->down_list = g_steal_pointer (&down_list);
+}
+
+void
+nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
+{
+    g_return_if_fail (NAUTILUS_IS_WINDOW_SLOT (self));
+
+    if (!self->search_visible)
+    {
+        /* 1. Если поиск был закрыт: открываем его в режиме фильтра */
+        nautilus_query_editor_set_current_folder_only (self->query_editor, TRUE);
+        g_last_filter_mode = TRUE;
+
+        nautilus_window_slot_set_search_visible (self, TRUE);
+        nautilus_query_editor_select_all_text (self->query_editor);
+    }
+    else
+    {
+        /* 2. Если поиск уже открыт: переключаем режим на лету */
+        nautilus_query_editor_toggle_current_folder_only (self->query_editor);
+        g_last_filter_mode = nautilus_query_editor_get_current_folder_only (self->query_editor);
+    }
 }

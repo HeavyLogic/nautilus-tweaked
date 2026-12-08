@@ -101,6 +101,25 @@ update_filter_button (NautilusQueryEditor *self)
 }
 
 static void
+update_placeholder_text (NautilusQueryEditor *self)
+{
+    gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (self->popover));
+
+    if (filter_mode)
+    {
+        gtk_text_set_placeholder_text (GTK_TEXT (self->text), _("Filter current folder… (Ctrl+E)"));
+    }
+    else
+    {
+        gtk_text_set_placeholder_text (GTK_TEXT (self->text),
+                                       (self->location != NULL ?
+                                        _("Search current folder and subfolders") :
+                                        _("Search everywhere")));
+    }
+}
+
+static void
 update_fts_sensitivity (NautilusQueryEditor *editor)
 {
     nautilus_search_popover_set_fts_available (NAUTILUS_SEARCH_POPOVER (editor->popover),
@@ -632,6 +651,22 @@ search_popover_fts_changed_cb (NautilusQueryEditor *editor,
 }
 
 static void
+search_popover_current_folder_only_changed_cb (NautilusQueryEditor *editor,
+                                              gboolean             current_folder_only)
+{
+    if (editor->query == NULL)
+    {
+        create_query (editor);
+    }
+
+    nautilus_query_set_current_folder_only (editor->query, current_folder_only);
+
+    update_filter_button (editor);
+    update_placeholder_text (editor);
+    nautilus_query_editor_changed (editor);
+}
+
+static void
 on_clear_icon_pressed (GtkGestureClick     *gesture,
                        int                  n_press,
                        double               x,
@@ -739,6 +774,9 @@ nautilus_query_editor_init (NautilusQueryEditor *editor)
                               G_CALLBACK (search_popover_time_type_changed_cb), editor);
     g_signal_connect_swapped (editor->popover, "fts-changed",
                               G_CALLBACK (search_popover_fts_changed_cb), editor);
+    g_signal_connect_swapped (editor->popover, "current-folder-only",
+                              G_CALLBACK (search_popover_current_folder_only_changed_cb), editor);
+    update_placeholder_text (editor);
 }
 
 static void
@@ -799,10 +837,7 @@ nautilus_query_editor_set_location (NautilusQueryEditor *editor,
                                   (editor->location != NULL ?
                                    "nautilus-folder-search-symbolic" :
                                    "edit-find-symbolic"));
-    gtk_text_set_placeholder_text (GTK_TEXT (editor->text),
-                                   (editor->location != NULL ?
-                                    _("Search current folder") :
-                                    _("Search everywhere")));
+    update_placeholder_text (editor);
 
     if (should_notify)
     {
@@ -853,8 +888,14 @@ nautilus_query_editor_set_query (NautilusQueryEditor *self,
 
             nautilus_search_popover_set_date_range (NAUTILUS_SEARCH_POPOVER (self->popover),
                                                     date_range);
+
+            /* Синхронизируем положение свитча "Только текущая папка" */
+            gboolean current_folder_only = nautilus_query_get_current_folder_only (self->query);
+            nautilus_search_popover_set_current_folder_only (NAUTILUS_SEARCH_POPOVER (self->popover),
+                                                             current_folder_only);
         }
         update_fts_sensitivity (self);
+        update_placeholder_text (self);
 
         g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_QUERY]);
     }
@@ -904,4 +945,35 @@ nautilus_query_editor_handle_event (NautilusQueryEditor   *self,
     }
 
     return gtk_event_controller_key_forward (controller, self->text);
+}
+
+void
+nautilus_query_editor_toggle_current_folder_only (NautilusQueryEditor *editor)
+{
+    g_return_if_fail (NAUTILUS_IS_QUERY_EDITOR (editor));
+
+    gboolean current = nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+
+    nautilus_search_popover_set_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover), !current);
+}
+
+gboolean
+nautilus_query_editor_get_current_folder_only (NautilusQueryEditor *editor)
+{
+    g_return_val_if_fail (NAUTILUS_IS_QUERY_EDITOR (editor), FALSE);
+
+    return nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+}
+
+void
+nautilus_query_editor_set_current_folder_only (NautilusQueryEditor *editor,
+                                               gboolean             current_folder_only)
+{
+    g_return_if_fail (NAUTILUS_IS_QUERY_EDITOR (editor));
+
+    nautilus_search_popover_set_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover), current_folder_only);
 }

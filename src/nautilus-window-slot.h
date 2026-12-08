@@ -106,3 +106,5 @@ nautilus_window_slot_navigate (NautilusWindowSlot *self,
                                int                 distance);
 
 void free_navigation_state                                 (gpointer data);
+
+void nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self);

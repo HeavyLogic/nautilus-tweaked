@@ -41,6 +41,8 @@ struct _NautilusQuery
 {
     GObject parent;
 
+    gboolean current_folder_only;
+
     char *text;
     GFile *location;
     /* MIME types - an empty array means "Any type" */
@@ -197,6 +199,7 @@ nautilus_query_copy (NautilusQuery *query)
     copy->search_type = query->search_type;
     copy->search_content = query->search_content;
     g_set_ptr_array (&copy->prepared_words, query->prepared_words);
+    copy->current_folder_only = query->current_folder_only;
 
     return copy;
 }
@@ -464,7 +467,15 @@ nautilus_query_set_date_range (NautilusQuery *query,
 gboolean
 nautilus_query_recursive (NautilusQuery *self)
 {
-    return self->recursion_tradeoff != NAUTILUS_SPEED_TRADEOFF_NEVER;
+    g_return_val_if_fail (NAUTILUS_IS_QUERY (self), FALSE);
+
+    /* Если включен режим быстрого фильтра — глушим рекурсию на корню */
+    if (self->current_folder_only)
+    {
+        return FALSE;
+    }
+
+    return self->recursive; /* или то, что там возвращалось изначально */
 }
 
 /** Returns: whether recursive search is only enabled for local paths */
@@ -519,4 +530,24 @@ nautilus_query_is_global (NautilusQuery *self)
     g_return_val_if_fail (NAUTILUS_IS_QUERY (self), FALSE);
 
     return (self->location == NULL);
+}
+
+gboolean
+nautilus_query_get_current_folder_only (NautilusQuery *query)
+{
+    g_return_val_if_fail (NAUTILUS_IS_QUERY (query), FALSE);
+
+    return query->current_folder_only;
+}
+
+void
+nautilus_query_set_current_folder_only (NautilusQuery *query,
+                                        gboolean       current_folder_only)
+{
+    g_return_if_fail (NAUTILUS_IS_QUERY (query));
+
+    if (query->current_folder_only != current_folder_only)
+    {
+        query->current_folder_only = current_folder_only;
+    }
 }

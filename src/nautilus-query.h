@@ -80,3 +80,6 @@ gdouble        nautilus_query_matches_string     (NautilusQuery *query, const gc
 gboolean       nautilus_query_has_active_filter  (NautilusQuery *query);
 gboolean       nautilus_query_is_empty           (NautilusQuery *query);
 gboolean       nautilus_query_is_global          (NautilusQuery *query);
+
+gboolean       nautilus_query_get_current_folder_only (NautilusQuery *query);
+void           nautilus_query_set_current_folder_only (NautilusQuery *query, gboolean current_folder_only);

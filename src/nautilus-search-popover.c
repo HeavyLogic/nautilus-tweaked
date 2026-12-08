@@ -40,6 +40,9 @@ struct _NautilusSearchPopover
 {
     GtkPopover parent;
 
+    /* Свитч быстрого фильтра */
+    GtkSwitch *current_folder_switch;
+
     /* File Type Filter */
     AdwWrapBox *type_wrap_box;
 
@@ -99,6 +102,7 @@ enum
     MIME_TYPE,
     TIME_TYPE,
     DATE_RANGE,
+    CURRENT_FOLDER_ONLY,
     LAST_SIGNAL
 };
 
@@ -326,6 +330,15 @@ fts_option_clicked (NautilusSearchPopover *self,
         set_active_button (&self->active_fts_button, button);
         g_signal_emit_by_name (self, "fts-changed", fts_active);
     }
+}
+
+static void
+current_folder_switch_active_notify (NautilusSearchPopover *self,
+                                     GParamSpec            *pspec,
+                                     GtkSwitch             *sw)
+{
+    gboolean active = gtk_switch_get_active (sw);
+    g_signal_emit (self, signals[CURRENT_FOLDER_ONLY], 0, active);
 }
 
 /* Auxiliary methods */
@@ -557,6 +570,12 @@ nautilus_search_popover_class_init (NautilusSearchPopoverClass *klass)
                                        1,
                                        G_TYPE_INT);
 
+    signals[CURRENT_FOLDER_ONLY] = g_signal_new ("current-folder-only",
+                                                 NAUTILUS_TYPE_SEARCH_POPOVER,
+                                                 G_SIGNAL_RUN_LAST, 0, NULL, NULL,
+                                                 g_cclosure_marshal_generic,
+                                                 G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+                                       
     gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/nautilus/ui/nautilus-search-popover.ui");
 
     gtk_widget_class_bind_template_child (widget_class, NautilusSearchPopover, type_wrap_box);
@@ -589,6 +608,9 @@ nautilus_search_popover_class_init (NautilusSearchPopoverClass *klass)
     gtk_widget_class_bind_template_callback (widget_class, date_button_clicked);
     gtk_widget_class_bind_template_callback (widget_class, show_date_range_dialog_cb);
     gtk_widget_class_bind_template_callback (widget_class, fts_option_clicked);
+
+    gtk_widget_class_bind_template_child (widget_class, NautilusSearchPopover, current_folder_switch);
+    gtk_widget_class_bind_template_callback (widget_class, current_folder_switch_active_notify);
 }
 
 static gint
@@ -792,4 +814,21 @@ nautilus_search_popover_reset_date_range (NautilusSearchPopover *popover)
 
     set_active_button (&popover->active_date_button, NULL);
     g_signal_emit_by_name (popover, "date-range", NULL);
+}
+
+gboolean
+nautilus_search_popover_get_current_folder_only (NautilusSearchPopover *popover)
+{
+    g_return_val_if_fail (NAUTILUS_IS_SEARCH_POPOVER (popover), FALSE);
+
+    return gtk_switch_get_active (popover->current_folder_switch);
+}
+
+void
+nautilus_search_popover_set_current_folder_only (NautilusSearchPopover *popover,
+                                                 gboolean               current_folder_only)
+{
+    g_return_if_fail (NAUTILUS_IS_SEARCH_POPOVER (popover));
+
+    gtk_switch_set_active (popover->current_folder_switch, current_folder_only);
 }

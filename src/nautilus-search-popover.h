@@ -47,4 +47,8 @@ void                 nautilus_search_popover_reset_mime_types    (NautilusSearch
 void                 nautilus_search_popover_set_fts_available   (NautilusSearchPopover *popover,
                                                                   gboolean               sensitive);
 
+gboolean nautilus_search_popover_get_current_folder_only (NautilusSearchPopover *popover);
+void     nautilus_search_popover_set_current_folder_only (NautilusSearchPopover *popover,
+                                                          gboolean               current_folder_only);
+
 G_END_DECLS
