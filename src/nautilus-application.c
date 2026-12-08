@@ -318,6 +318,55 @@ get_window_with_location (NautilusApplication *self,
     return NULL;
 }
 
+static GPtrArray *
+load_saved_session_files (void)
+{
+    g_autofree char *path = g_build_filename (g_get_user_config_dir (), "nautilus", "session.json", NULL);
+    char *contents = NULL;
+    gsize length = 0;
+
+    if (!g_file_get_contents (path, &contents, &length, NULL))
+    {
+        return NULL;
+    }
+
+    g_autoptr (GPtrArray) files = g_ptr_array_new_with_free_func (g_object_unref);
+
+    char **lines = g_strsplit (contents, "\n", -1);
+    for (int i = 0; lines[i] != NULL; i++)
+    {
+        char *line = g_strstrip (lines[i]);
+        if (line[0] == '"')
+        {
+            char *start = line + 1;
+            char *end = strchr (start, '"');
+            if (end != NULL)
+            {
+                *end = '\0';
+                if (strlen (start) > 0 &&
+                    !g_str_has_prefix (start, "x-nautilus-search:") &&
+                    !g_str_has_prefix (start, "search:"))
+                {
+                    GFile *f = g_file_new_for_uri (start);
+                    if (f != NULL)
+                    {
+                        g_ptr_array_add (files, f);
+                    }
+                }
+            }
+        }
+    }
+    g_strfreev (lines);
+    g_free (contents);
+
+    if (files->len == 0)
+    {
+        return NULL;
+    }
+
+    return g_steal_pointer (&files);
+}
+
 NautilusWindow *
 nautilus_application_open_location_full (NautilusApplication *self,
                                          GFile               *location,
@@ -402,6 +451,57 @@ nautilus_application_open_location_full (NautilusApplication *self,
 
         target_window = nautilus_application_create_window (self);
         gtk_window_set_display (GTK_WINDOW (target_window), display);
+
+        if (startup_id)
+        {
+            gtk_window_set_startup_id (GTK_WINDOW (target_window), startup_id);
+        }
+
+        g_autoptr (GPtrArray) saved_files = load_saved_session_files ();
+        if (saved_files != NULL && saved_files->len > 0)
+        {
+            gboolean location_found = FALSE;
+
+            for (guint i = 0; i < saved_files->len; i++)
+            {
+                GFile *saved_file = g_ptr_array_index (saved_files, i);
+                gboolean is_target = g_file_equal (saved_file, location);
+
+                if (is_target)
+                {
+                    location_found = TRUE;
+                }
+
+                if (i == 0)
+                {
+                    nautilus_window_open_location_full (
+                        target_window, saved_file, 0,
+                        is_target ? selection : NULL);
+                }
+                else
+                {
+                    NautilusOpenFlags tab_flags = NAUTILUS_OPEN_FLAG_NEW_TAB;
+                    if (!is_target)
+                    {
+                        tab_flags |= NAUTILUS_OPEN_FLAG_DONT_MAKE_ACTIVE;
+                    }
+
+                    nautilus_window_open_location_full (
+                        target_window, saved_file, tab_flags,
+                        is_target ? selection : NULL);
+                }
+            }
+
+            if (!location_found)
+            {
+                nautilus_window_open_location_full (
+                    target_window, location,
+                    NAUTILUS_OPEN_FLAG_NEW_TAB,
+                    selection);
+            }
+
+            return target_window;
+        }
     }
 
     g_assert (target_window != NULL);
@@ -560,19 +660,31 @@ nautilus_application_select (NautilusApplication  *self,
 }
 
 static void
+open_session_or_home (NautilusApplication *self)
+{
+    g_autoptr (GPtrArray) files = load_saved_session_files ();
+
+    if (files != NULL && files->len > 0)
+    {
+        GFile *first_file = g_ptr_array_index (files, 0);
+        nautilus_application_open_location_full (
+            self, first_file, NAUTILUS_OPEN_FLAG_NEW_WINDOW, NULL, NULL);
+    }
+    else
+    {
+        g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
+        nautilus_application_open_location_full (
+            self, home, NAUTILUS_OPEN_FLAG_NEW_WINDOW, NULL, NULL);
+    }
+}
+
+static void
 action_new_window (GSimpleAction *action,
                    GVariant      *parameter,
                    gpointer       user_data)
 {
-    NautilusApplication *application;
-    g_autoptr (GFile) home = NULL;
-
-    application = NAUTILUS_APPLICATION (user_data);
-    home = g_file_new_for_path (g_get_home_dir ());
-
-    nautilus_application_open_location_full (application, home,
-                                             NAUTILUS_OPEN_FLAG_NEW_WINDOW,
-                                             NULL, NULL);
+    NautilusApplication *application = NAUTILUS_APPLICATION (user_data);
+    open_session_or_home (application);
 }
 
 static void
@@ -730,7 +842,7 @@ nautilus_init_application_actions (NautilusApplication *app)
 static void
 nautilus_application_activate (GApplication *app)
 {
-    GFile **files;
+    NautilusApplication *self = NAUTILUS_APPLICATION (app);
 
     g_debug ("Calling activate");
 
@@ -739,12 +851,7 @@ nautilus_application_activate (GApplication *app)
         return;
     }
 
-    files = g_malloc0 (2 * sizeof (GFile *));
-    files[0] = g_file_new_for_path (g_get_home_dir ());
-    nautilus_application_open (app, files, 1, NULL);
-
-    g_object_unref (files[0]);
-    g_free (files);
+    open_session_or_home (self);
 }
 
 static gint

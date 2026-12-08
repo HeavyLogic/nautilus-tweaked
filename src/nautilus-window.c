@@ -222,6 +222,102 @@ action_close_other_tabs (GSimpleAction *action,
 }
 
 static void
+save_window_session (NautilusWindow *window)
+{
+    if (window == NULL || window->tab_view == NULL)
+        return;
+
+    int n_pages = adw_tab_view_get_n_pages (window->tab_view);
+    if (n_pages <= 0)
+        return;
+
+    GString *json = g_string_new ("[\n");
+    int valid_count = 0;
+
+    for (int i = 0; i < n_pages; i++)
+    {
+        AdwTabPage *page = adw_tab_view_get_nth_page (window->tab_view, i);
+        if (page == NULL)
+            continue;
+
+        NautilusWindowSlot *slot = NAUTILUS_WINDOW_SLOT (adw_tab_page_get_child (page));
+        if (slot == NULL)
+            continue;
+
+        GFile *loc = nautilus_window_slot_get_location (slot);
+        g_autofree char *uri = (loc != NULL) ? g_file_get_uri (loc) : NULL;
+
+        const char *uri_to_save = NULL;
+
+        if (uri != NULL &&
+            !g_str_has_prefix (uri, "x-nautilus-search:") &&
+            !g_str_has_prefix (uri, "search:"))
+        {
+            g_object_set_data_full (G_OBJECT (slot), "last_real_uri", g_strdup (uri), g_free);
+            uri_to_save = uri;
+        }
+        else
+        {
+            uri_to_save = g_object_get_data (G_OBJECT (slot), "last_real_uri");
+        }
+
+        if (uri_to_save == NULL)
+            continue;
+
+        if (valid_count > 0)
+            g_string_append (json, ",\n");
+
+        g_string_append_printf (json, "  \"%s\"", uri_to_save);
+        valid_count++;
+    }
+
+    g_string_append (json, "\n]\n");
+
+    if (valid_count > 0)
+    {
+        g_autofree char *dir = g_build_filename (g_get_user_config_dir (), "nautilus", NULL);
+        g_mkdir_with_parents (dir, 0700);
+
+        g_autofree char *path = g_build_filename (dir, "session.json", NULL);
+        g_file_set_contents (path, json->str, json->len, NULL);
+    }
+
+    g_string_free (json, TRUE);
+}
+
+static void
+on_slot_location_notify (GObject    *gobject,
+                         GParamSpec *pspec,
+                         gpointer    user_data)
+{
+    save_window_session (NAUTILUS_WINDOW (user_data));
+}
+
+static void
+on_tab_page_attached (AdwTabView *tab_view,
+                      AdwTabPage *page,
+                      gint        position,
+                      gpointer    user_data)
+{
+    NautilusWindow *window = NAUTILUS_WINDOW (user_data);
+    NautilusWindowSlot *slot = NAUTILUS_WINDOW_SLOT (adw_tab_page_get_child (page));
+    if (slot != NULL)
+    {
+        g_signal_connect (slot, "notify::location", G_CALLBACK (on_slot_location_notify), window);
+    }
+    save_window_session (window);
+}
+
+static void
+on_tab_page_detached (AdwTabView *tab_view,
+                      AdwTabPage *page,
+                      gint        position,
+                      gpointer    user_data)
+{
+    save_window_session (NAUTILUS_WINDOW (user_data));
+}
+
+static void
 action_go_home (GSimpleAction *action,
                 GVariant      *state,
                 gpointer       user_data)
@@ -1563,6 +1659,9 @@ nautilus_window_init (NautilusWindow *window)
     g_type_ensure (NAUTILUS_TYPE_PROGRESS_INDICATOR);
     g_type_ensure (NAUTILUS_TYPE_SHORTCUT_MANAGER);
     gtk_widget_init_template (GTK_WIDGET (window));
+    g_signal_connect (window->tab_view, "page-attached", G_CALLBACK (on_tab_page_attached), window);
+    g_signal_connect (window->tab_view, "page-detached", G_CALLBACK (on_tab_page_detached), window);
+    g_signal_connect_swapped (window->tab_view, "page-reordered", G_CALLBACK (save_window_session), window);
 
     g_signal_connect (window, "notify::maximized",
                       G_CALLBACK (on_is_maximized_changed), NULL);
