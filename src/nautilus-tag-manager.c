@@ -198,7 +198,7 @@ nautilus_tag_manager_get_starred_files (NautilusTagManager *self)
 
         /* Skip files outside $HOME, because we don't support starring these yet.
          * See comment on nautilus_tag_manager_can_star_contents() */
-        if (g_file_has_prefix (location, self->home))
+        if (TRUE)
         {
             starred_files = g_list_prepend (starred_files, file);
         }
@@ -755,7 +755,7 @@ nautilus_tag_manager_can_star_contents (NautilusTagManager *self,
      * This avoids the starred files database growing too big.
      * See https://gitlab.gnome.org/GNOME/nautilus/-/merge_requests/553#note_903108
      */
-    return g_file_has_prefix (directory, self->home) || g_file_equal (directory, self->home);
+    return TRUE;
 }
 
 gboolean
@@ -766,7 +766,7 @@ nautilus_tag_manager_can_star_location (NautilusTagManager *self,
      * This avoids the starred files database growing too big.
      * See https://gitlab.gnome.org/GNOME/nautilus/-/merge_requests/553#note_903108
      */
-    return g_file_has_prefix (directory, self->home);
+    return TRUE;
 }
 
 static void
