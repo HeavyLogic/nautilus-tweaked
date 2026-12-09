@@ -555,9 +555,22 @@ create_query (NautilusQueryEditor *editor)
 static void
 entry_activate_cb (NautilusQueryEditor *editor)
 {
-    /* Запускаем поиск только когда пользователь нажал Enter */
-    entry_changed_internal (editor);
-    g_signal_emit (editor, signals[ACTIVATED], 0);
+    gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+
+    /*
+     * В РЕЖИМЕ ГЛУБОКОГО ПОИСКА — нажатие Enter запускает поиск,
+     * но НЕ пробрасывает сигнал ACTIVATED (который открывал бы выбранную папку)!
+     */
+    if (!filter_mode)
+    {
+        entry_changed_internal (editor);
+    }
+    else
+    {
+        /* В режиме фильтра Enter открывает первый отфильтрованный результат */
+        g_signal_emit (editor, signals[ACTIVATED], 0);
+    }
 }
 
 static void
@@ -590,11 +603,22 @@ entry_changed_cb (NautilusQueryEditor *editor)
     gboolean is_empty = (text == NULL || *text == '\0');
     gtk_widget_set_child_visible (editor->clear_icon, !is_empty);
 
-    /* Если поле очистили крестиком — сбрасываем поиск сразу */
-    if (is_empty && editor->query != NULL)
+    g_clear_handle_id (&editor->search_changed_idle_id, g_source_remove);
+
+    if (editor->change_frozen)
+        return;
+
+    gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+
+    /*
+     * В РЕЖИМЕ БЫСТРОГО ФИЛЬТРА — запускаем поиск СРАЗУ на каждый символ!
+     * Это дешевая операция на пару миллисекунд.
+     */
+    if (filter_mode || is_empty)
     {
-        nautilus_query_set_text (editor->query, "");
-        nautilus_query_editor_changed (editor);
+        editor->search_changed_idle_id = g_idle_add_once ((GSourceOnceFunc) entry_changed_internal,
+                                                          editor);
     }
 }
 
