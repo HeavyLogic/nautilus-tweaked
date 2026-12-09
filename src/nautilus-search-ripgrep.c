@@ -86,6 +86,50 @@ parse_ini_array (const char *ini_data, const char *section, const char *key)
     return (char **) g_ptr_array_free (g_steal_pointer (&results), FALSE);
 }
 
+static char *
+parse_ini_string (const char *ini_data, const char *section, const char *key, const char *def)
+{
+    if (!ini_data || !section || !key)
+        return g_strdup (def);
+
+    g_autofree char *target_section = g_strdup_printf ("[%s]", section);
+    g_auto (GStrv) lines = g_strsplit (ini_data, "\n", -1);
+    gboolean in_target = FALSE;
+
+    for (int i = 0; lines[i] != NULL; i++)
+    {
+        char *line = g_strstrip (lines[i]);
+        if (line[0] == '\0' || line[0] == ';' || line[0] == '#')
+            continue;
+
+        if (line[0] == '[')
+        {
+            in_target = g_str_has_prefix (line, target_section);
+            continue;
+        }
+
+        if (in_target && g_str_has_prefix (line, key))
+        {
+            char *eq = strchr (line, '=');
+            if (eq != NULL)
+            {
+                char *val = g_strstrip (eq + 1);
+                gsize len = strlen (val);
+                if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
+                                 (val[0] == '\'' && val[len - 1] == '\'')))
+                {
+                    val[len - 1] = '\0';
+                    val++;
+                }
+                if (val[0] != '\0')
+                    return g_strdup (val);
+            }
+        }
+    }
+
+    return g_strdup (def);
+}
+
 gboolean
 nautilus_search_ripgrep_is_remote_enabled (void)
 {
@@ -93,28 +137,8 @@ nautilus_search_ripgrep_is_remote_enabled (void)
     if (!ini_data)
         return TRUE;
 
-    g_auto (GStrv) lines = g_strsplit (ini_data, "\n", -1);
-    gboolean in_remote = FALSE;
-
-    for (int i = 0; lines[i] != NULL; i++)
-    {
-        char *line = g_strstrip (lines[i]);
-        if (line[0] == '[')
-        {
-            in_remote = g_str_has_prefix (line, "[Remote]");
-            continue;
-        }
-        if (in_remote && g_str_has_prefix (line, "search_with_ripgrep"))
-        {
-            char *eq = strchr (line, '=');
-            if (eq != NULL)
-            {
-                char *val = g_strstrip (eq + 1);
-                return (g_ascii_strcasecmp (val, "true") == 0 || g_strcmp0 (val, "1") == 0);
-            }
-        }
-    }
-    return TRUE;
+    g_autofree char *val = parse_ini_string (ini_data, "Remote", "search_with_ripgrep", "true");
+    return (g_ascii_strcasecmp (val, "true") == 0 || g_strcmp0 (val, "1") == 0);
 }
 
 /* Парсинг буфера в памяти без блокировок интерфейса */
@@ -324,6 +348,29 @@ launch_rg (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSea
     g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("--no-messages"));
 
+    /* Ограничение по размеру файла (по умолчанию 20M) */
+    g_autofree char *max_filesize = parse_ini_string (ini_data, "General", "max_filesize", "20M");
+    if (g_strcmp0 (max_filesize, "0") != 0 && *max_filesize != '\0')
+    {
+        g_ptr_array_add (argv, g_strdup ("--max-filesize"));
+        g_ptr_array_add (argv, g_strdup (max_filesize));
+    }
+
+    /* 1. Черный список бинарных расширений для поиска по контенту */
+    g_auto (GStrv) content_blacklist = parse_ini_array (ini_data, "General", "content_blacklist");
+    if (content_blacklist)
+    {
+        for (int i = 0; content_blacklist[i] != NULL; i++)
+        {
+            if (content_blacklist[i][0] != '\0')
+            {
+                g_ptr_array_add (argv, g_strdup ("-g"));
+                g_ptr_array_add (argv, g_strdup (content_blacklist[i]));
+            }
+        }
+    }
+
+    /* 2. Черный список папок (при поиске со скрытыми файлами) */
     if (show_hidden)
     {
         g_ptr_array_add (argv, g_strdup ("--hidden"));
