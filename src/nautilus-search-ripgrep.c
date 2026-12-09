@@ -14,8 +14,9 @@ typedef struct {
     NautilusSearchProvider *provider;
     NautilusQuery          *query;
     GHashTable             *seen_uris;
-    const char             *uri_prefix;
-} SearchTaskData;
+    char                   *uri_prefix;
+    guint                  *pending_tasks;
+} AsyncSearchContext;
 
 static char *
 load_config_content (void)
@@ -116,10 +117,7 @@ nautilus_search_ripgrep_is_remote_enabled (void)
     return TRUE;
 }
 
-/*
- * БЫСТРЫЙ ПАРСИНГ БУФЕРА В ПАМЯТИ
- * Никаких дисковых stat(), если фильтры по дате/MIME не включены!
- */
+/* Парсинг буфера в памяти без блокировок интерфейса */
 static void
 process_output_buffer (NautilusSearchProvider *provider,
                        const char             *stdout_buf,
@@ -135,7 +133,6 @@ process_output_buffer (NautilusSearchProvider *provider,
                               nautilus_query_get_date_range (query) != NULL);
 
     GCancellable *cancellable = nautilus_search_provider_get_cancellable (provider);
-    g_autoptr (GPtrArray) hits = g_ptr_array_new_with_free_func (g_object_unref);
 
     for (int i = 0; lines[i] != NULL; i++)
     {
@@ -157,11 +154,9 @@ process_output_buffer (NautilusSearchProvider *provider,
             uri = g_file_get_uri (file);
         }
 
-        /* Дедупликация на лету */
         if (g_hash_table_contains (seen_uris, uri))
             continue;
 
-        /* Если включены тяжелые фильтры — опрашиваем метаданные, иначе FAST PATH */
         if (check_filters)
         {
             g_autoptr (GFileInfo) info = g_file_query_info (file,
@@ -205,11 +200,37 @@ process_output_buffer (NautilusSearchProvider *provider,
 }
 
 static void
-run_subprocess_collector (GPtrArray              *argv,
-                          NautilusSearchProvider *provider,
-                          const char             *uri_prefix,
-                          NautilusQuery          *query,
-                          GHashTable             *seen_uris)
+on_subprocess_communicated (GObject      *source_object,
+                            GAsyncResult *res,
+                            gpointer      user_data)
+{
+    AsyncSearchContext *ctx = (AsyncSearchContext *) user_data;
+    GSubprocess *proc = G_SUBPROCESS (source_object);
+    g_autofree char *stdout_buf = NULL;
+
+    g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, NULL, NULL);
+
+    if (stdout_buf != NULL)
+    {
+        process_output_buffer (ctx->provider, stdout_buf, ctx->uri_prefix, ctx->query, ctx->seen_uris);
+    }
+
+    *(ctx->pending_tasks) -= 1;
+    if (*(ctx->pending_tasks) == 0)
+    {
+        nautilus_search_provider_finished (ctx->provider);
+        g_hash_table_destroy (ctx->seen_uris);
+        g_free (ctx->uri_prefix);
+        g_free (ctx->pending_tasks);
+        g_object_unref (ctx->provider);
+        g_object_unref (ctx->query);
+        g_free (ctx);
+    }
+}
+
+static void
+spawn_async_search_task (GPtrArray          *argv,
+                         AsyncSearchContext *ctx)
 {
     g_ptr_array_add (argv, NULL);
 
@@ -218,43 +239,39 @@ run_subprocess_collector (GPtrArray              *argv,
     );
 
     g_autoptr (GError) error = NULL;
-    g_autoptr (GSubprocess) proc = g_subprocess_launcher_spawnv (
+    GSubprocess *proc = g_subprocess_launcher_spawnv (
         launcher, (const gchar * const *) argv->pdata, &error
     );
 
     if (error != NULL)
     {
-        g_debug ("Failed to spawn search command: %s", error->message);
+        g_debug ("Failed to spawn async command: %s", error->message);
+        *(ctx->pending_tasks) -= 1;
         return;
     }
 
-    g_autofree gchar *stdout_buf = NULL;
-    g_subprocess_communicate_utf8 (proc, NULL, NULL, &stdout_buf, NULL, NULL);
-
-    process_output_buffer (provider, stdout_buf, uri_prefix, query, seen_uris);
+    g_subprocess_communicate_utf8_async (proc, NULL,
+                                         nautilus_search_provider_get_cancellable (ctx->provider),
+                                         on_subprocess_communicated, ctx);
+    g_object_unref (proc);
 }
 
-/* Формирование команды FD */
+/* Команда FD */
 static void
-execute_fd (NautilusSearchProvider *provider,
-            GFile                  *toplevel,
-            NautilusQuery          *query,
-            const char             *ini_data,
-            GHashTable             *seen_uris,
-            gboolean                force_depth_one)
+launch_fd (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
     if (!top_path || !search_text || *search_text == '\0')
         return;
 
-    gboolean recursive = force_depth_one ? FALSE : nautilus_query_recursive (query);
+    gboolean recursive = nautilus_query_recursive (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
 
     GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
     g_ptr_array_add (argv, g_strdup ("fd"));
-    g_ptr_array_add (argv, g_strdup ("-F")); /* Искать точную подстроку */
-    g_ptr_array_add (argv, g_strdup ("-i")); /* Регистронезависимо */
+    g_ptr_array_add (argv, g_strdup ("-F"));
+    g_ptr_array_add (argv, g_strdup ("-i"));
 
     if (show_hidden)
     {
@@ -284,17 +301,13 @@ execute_fd (NautilusSearchProvider *provider,
     g_ptr_array_add (argv, g_strdup (search_text));
     g_ptr_array_add (argv, g_strdup (top_path));
 
-    run_subprocess_collector (argv, provider, NULL, query, seen_uris);
+    spawn_async_search_task (argv, ctx);
     g_ptr_array_free (argv, TRUE);
 }
 
-/* Формирование команды RIPGREP */
+/* Команда RIPGREP */
 static void
-execute_rg (NautilusSearchProvider *provider,
-            GFile                  *toplevel,
-            NautilusQuery          *query,
-            const char             *ini_data,
-            GHashTable             *seen_uris)
+launch_rg (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
@@ -338,16 +351,13 @@ execute_rg (NautilusSearchProvider *provider,
     g_ptr_array_add (argv, g_strdup (search_text));
     g_ptr_array_add (argv, g_strdup (top_path));
 
-    run_subprocess_collector (argv, provider, NULL, query, seen_uris);
+    spawn_async_search_task (argv, ctx);
     g_ptr_array_free (argv, TRUE);
 }
 
-/* Удаленный поиск по SFTP */
+/* Удаленный поиск SFTP по SSH */
 static void
-execute_remote_sftp (NautilusSearchProvider *provider,
-                     GFile                  *toplevel,
-                     NautilusQuery          *query,
-                     GHashTable             *seen_uris)
+launch_remote_sftp (GFile *toplevel, NautilusQuery *query, AsyncSearchContext *ctx)
 {
     g_autofree char *uri_str = g_file_get_uri (toplevel);
     g_autoptr (GUri) uri = g_uri_parse (uri_str, G_URI_FLAGS_NONE, NULL);
@@ -407,15 +417,13 @@ execute_remote_sftp (NautilusSearchProvider *provider,
     if (port > 0)
         g_string_append_printf (prefix, ":%d", port);
 
-    g_autofree char *uri_prefix = g_string_free (prefix, FALSE);
+    ctx->uri_prefix = g_string_free (prefix, FALSE);
 
-    run_subprocess_collector (argv, provider, uri_prefix, query, seen_uris);
+    spawn_async_search_task (argv, ctx);
     g_ptr_array_free (argv, TRUE);
 }
 
-/*
- * ДИСПЕТЧЕР ПОИСКА
- */
+/* Главная точка входа для глубокого поиска */
 gboolean
 nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                GFile                  *toplevel,
@@ -424,50 +432,48 @@ nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
     g_autofree char *uri = g_file_get_uri (toplevel);
     g_autofree char *ini_data = load_config_content ();
 
-    g_autoptr (GHashTable) seen_uris = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-    gboolean is_current_folder_only = nautilus_query_get_current_folder_only (query);
     NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
+
+    AsyncSearchContext *ctx = g_new0 (AsyncSearchContext, 1);
+    ctx->provider = g_object_ref (provider);
+    ctx->query = g_object_ref (query);
+    ctx->seen_uris = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+    ctx->uri_prefix = NULL;
+    ctx->pending_tasks = g_new0 (guint, 1);
 
     if (g_file_is_native (toplevel))
     {
-        /*
-         * РЕЖИМ 1: «Быстрый фильтр папки» (Ctrl+E включен)
-         * СТРОГО ПО ИМЕНАМ! Никакого grep по содержимому .sql или видеофайлов!
-         */
-        if (is_current_folder_only)
+        if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
         {
-            execute_fd (provider, toplevel, query, ini_data, seen_uris, TRUE);
+            *(ctx->pending_tasks) = 1;
+            launch_fd (toplevel, query, ini_data, ctx);
         }
-        /*
-         * РЕЖИМ 2: Глубокий поиск
-         */
-        else
+        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME)
         {
-            if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
-            {
-                execute_fd (provider, toplevel, query, ini_data, seen_uris, FALSE);
-            }
-            else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME)
-            {
-                execute_fd (provider, toplevel, query, ini_data, seen_uris, FALSE);
-                execute_rg (provider, toplevel, query, ini_data, seen_uris);
-            }
-            else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
-            {
-                execute_rg (provider, toplevel, query, ini_data, seen_uris);
-            }
+            *(ctx->pending_tasks) = 2;
+            launch_fd (toplevel, query, ini_data, ctx);
+            launch_rg (toplevel, query, ini_data, ctx);
         }
-
-        g_idle_add_once ((GSourceOnceFunc) nautilus_search_provider_finished, provider);
+        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+        {
+            *(ctx->pending_tasks) = 1;
+            launch_rg (toplevel, query, ini_data, ctx);
+        }
         return TRUE;
     }
 
     if (g_str_has_prefix (uri, "sftp://") && nautilus_search_ripgrep_is_remote_enabled ())
     {
-        execute_remote_sftp (provider, toplevel, query, seen_uris);
-        g_idle_add_once ((GSourceOnceFunc) nautilus_search_provider_finished, provider);
+        *(ctx->pending_tasks) = 1;
+        launch_remote_sftp (toplevel, query, ctx);
         return TRUE;
     }
+
+    g_hash_table_destroy (ctx->seen_uris);
+    g_free (ctx->pending_tasks);
+    g_object_unref (ctx->provider);
+    g_object_unref (ctx->query);
+    g_free (ctx);
 
     return FALSE;
 }
