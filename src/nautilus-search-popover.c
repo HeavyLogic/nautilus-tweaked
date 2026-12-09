@@ -311,25 +311,19 @@ static void
 fts_option_clicked (NautilusSearchPopover *self,
                     GtkButton             *button)
 {
-    if (!self->fts_is_available)
+    if (button == self->active_fts_button)
     {
-        /* Ignore everything FTS related */
         return;
     }
 
-    gboolean fts_active = (button == self->content_and_filename_button ||
-                           button == self->content_only_button);
-    gboolean fts_was_active = g_settings_get_boolean (nautilus_preferences,
-                                                      NAUTILUS_PREFERENCES_FTS_ENABLED);
+    set_active_button (&self->active_fts_button, button);
 
-    if (fts_active != fts_was_active)
-    {
-        g_settings_set_boolean (nautilus_preferences,
-                                NAUTILUS_PREFERENCES_FTS_ENABLED,
-                                fts_active);
-        set_active_button (&self->active_fts_button, button);
-        g_signal_emit_by_name (self, "fts-changed", fts_active);
-    }
+    gboolean fts_active = (button != self->filename_only_button);
+    g_settings_set_boolean (nautilus_preferences,
+                            NAUTILUS_PREFERENCES_FTS_ENABLED,
+                            fts_active);
+
+    g_signal_emit_by_name (self, "fts-changed", fts_active);
 }
 
 static void
@@ -831,4 +825,42 @@ nautilus_search_popover_set_current_folder_only (NautilusSearchPopover *popover,
     g_return_if_fail (NAUTILUS_IS_SEARCH_POPOVER (popover));
 
     gtk_switch_set_active (popover->current_folder_switch, current_folder_only);
+}
+
+NautilusSearchMatchMode
+nautilus_search_popover_get_match_mode (NautilusSearchPopover *popover)
+{
+    g_return_val_if_fail (NAUTILUS_IS_SEARCH_POPOVER (popover), NAUTILUS_SEARCH_MATCH_FILENAME_ONLY);
+
+    if (popover->active_fts_button == popover->content_only_button)
+    {
+        return NAUTILUS_SEARCH_MATCH_CONTENT_ONLY;
+    }
+    if (popover->active_fts_button == popover->content_and_filename_button)
+    {
+        return NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME;
+    }
+
+    return NAUTILUS_SEARCH_MATCH_FILENAME_ONLY;
+}
+
+void
+nautilus_search_popover_set_match_mode (NautilusSearchPopover *popover,
+                                        NautilusSearchMatchMode mode)
+{
+    g_return_if_fail (NAUTILUS_IS_SEARCH_POPOVER (popover));
+
+    switch (mode)
+    {
+        case NAUTILUS_SEARCH_MATCH_CONTENT_ONLY:
+            set_active_button (&popover->active_fts_button, popover->content_only_button);
+            break;
+        case NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME:
+            set_active_button (&popover->active_fts_button, popover->content_and_filename_button);
+            break;
+        case NAUTILUS_SEARCH_MATCH_FILENAME_ONLY:
+        default:
+            set_active_button (&popover->active_fts_button, popover->filename_only_button);
+            break;
+    }
 }

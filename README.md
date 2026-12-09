@@ -159,7 +159,7 @@ Host ruweb
 Build and install cleanly via `makepkg`:
 
 ```bash
-git clone https://github.com/your-username/nautilus-tweaked.git
+git clone https://github.com/heavylogic/nautilus-tweaked.git
 cd nautilus-tweaked/pkg
 makepkg -sric
 ```

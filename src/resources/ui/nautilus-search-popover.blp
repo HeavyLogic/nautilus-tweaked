@@ -302,8 +302,8 @@ template $NautilusSearchPopover: Popover {
             }
 
             Button content_only_button {
-              visible: false;
               label: _("Only Co_ntents");
+              tooltip-text: _("Search Inside Files Only (No Folder / File Name Matches)");
               use-underline: true;
               sensitive: true;
               clicked => $fts_option_clicked(template);

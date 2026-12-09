@@ -26,6 +26,7 @@
 #include <glib.h>
 #include <glib-object.h>
 #include <gio/gio.h>
+#include "nautilus-search-popover.h"
 
 #define NAUTILUS_TYPE_QUERY		(nautilus_query_get_type ())
 
@@ -83,3 +84,7 @@ gboolean       nautilus_query_is_global          (NautilusQuery *query);
 
 gboolean       nautilus_query_get_current_folder_only (NautilusQuery *query);
 void           nautilus_query_set_current_folder_only (NautilusQuery *query, gboolean current_folder_only);
+
+NautilusSearchMatchMode nautilus_query_get_match_mode (NautilusQuery *query);
+void                    nautilus_query_set_match_mode (NautilusQuery *query,
+                                                       NautilusSearchMatchMode mode);

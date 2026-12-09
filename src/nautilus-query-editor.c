@@ -83,6 +83,7 @@ static GParamSpec *properties[LAST_PROP];
 
 static guint signals[LAST_SIGNAL];
 
+static void entry_changed_internal (NautilusQueryEditor *editor);
 static void nautilus_query_editor_changed (NautilusQueryEditor *editor);
 
 G_DEFINE_FINAL_TYPE (NautilusQueryEditor, nautilus_query_editor, GTK_TYPE_WIDGET);
@@ -539,12 +540,23 @@ create_query (NautilusQueryEditor *editor)
     nautilus_query_set_text (query, gtk_editable_get_text (GTK_EDITABLE (editor->text)));
     nautilus_query_set_location (query, editor->location);
 
+    /* Запоминаем текущее положение свитча вместо сброса */
+    gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+    nautilus_query_set_current_folder_only (query, filter_mode);
+
+    NautilusSearchMatchMode mode = nautilus_search_popover_get_match_mode (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+    nautilus_query_set_match_mode (query, mode);
+
     nautilus_query_editor_set_query (editor, query);
 }
 
 static void
 entry_activate_cb (NautilusQueryEditor *editor)
 {
+    /* Запускаем поиск только когда пользователь нажал Enter */
+    entry_changed_internal (editor);
     g_signal_emit (editor, signals[ACTIVATED], 0);
 }
 
@@ -578,15 +590,12 @@ entry_changed_cb (NautilusQueryEditor *editor)
     gboolean is_empty = (text == NULL || *text == '\0');
     gtk_widget_set_child_visible (editor->clear_icon, !is_empty);
 
-    g_clear_handle_id (&editor->search_changed_idle_id, g_source_remove);
-
-    if (editor->change_frozen)
+    /* Если поле очистили крестиком — сбрасываем поиск сразу */
+    if (is_empty && editor->query != NULL)
     {
-        return;
+        nautilus_query_set_text (editor->query, "");
+        nautilus_query_editor_changed (editor);
     }
-
-    editor->search_changed_idle_id = g_idle_add_once ((GSourceOnceFunc) entry_changed_internal,
-                                                      editor);
 }
 
 static void
@@ -643,11 +652,13 @@ search_popover_fts_changed_cb (NautilusQueryEditor *editor,
         create_query (editor);
     }
 
-    if (nautilus_query_update_search_content (editor->query))
-    {
-        update_filter_button (editor);
-        nautilus_query_editor_changed (editor);
-    }
+    NautilusSearchMatchMode mode = nautilus_search_popover_get_match_mode (
+        NAUTILUS_SEARCH_POPOVER (editor->popover));
+    nautilus_query_set_match_mode (editor->query, mode);
+
+    nautilus_query_update_search_content (editor->query);
+    update_filter_button (editor);
+    nautilus_query_editor_changed (editor);
 }
 
 static void

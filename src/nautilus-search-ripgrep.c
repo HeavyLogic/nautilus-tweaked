@@ -5,6 +5,7 @@
 #include "nautilus-search-hit.h"
 #include "nautilus-ui-utilities.h"
 #include "nautilus-file-utilities.h"
+#include "nautilus-search-popover.h"
 
 #include <string.h>
 #include <signal.h>
@@ -103,7 +104,7 @@ nautilus_search_ripgrep_is_remote_enabled (void)
 {
     g_autofree char *ini_data = load_config_content ();
     if (!ini_data)
-        return TRUE; /* По умолчанию включено */
+        return TRUE;
 
     g_auto (GStrv) lines = g_strsplit (ini_data, "\n", -1);
     gboolean in_remote = FALSE;
@@ -130,11 +131,12 @@ nautilus_search_ripgrep_is_remote_enabled (void)
 }
 
 static void
-process_ripgrep_output (NautilusSearchProvider *provider,
-                        int                     stdout_fd,
-                        GPid                    pid,
-                        const char             *uri_prefix,
-                        NautilusQuery          *query)
+process_search_output (NautilusSearchProvider *provider,
+                       int                     stdout_fd,
+                       GPid                    pid,
+                       const char             *uri_prefix,
+                       NautilusQuery          *query,
+                       GHashTable             *seen_uris)
 {
     GCancellable *cancellable = nautilus_search_provider_get_cancellable (provider);
     GIOChannel *channel = g_io_channel_unix_new (stdout_fd);
@@ -168,46 +170,53 @@ process_ripgrep_output (NautilusSearchProvider *provider,
                     file = g_file_new_for_path (line);
                 }
 
-                g_autoptr (GFileInfo) info = g_file_query_info (file,
-                                                                attributes,
-                                                                G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-                                                                cancellable,
-                                                                NULL);
-                if (info != NULL)
+                g_autofree char *uri = g_file_get_uri (file);
+
+                /* ДЕДУПЛИКАЦИЯ: если файл уже был найден fd, пропускаем */
+                if (!g_hash_table_contains (seen_uris, uri))
                 {
-                    gboolean matched = TRUE;
-
-                    if (nautilus_query_has_mime_types (query))
+                    g_autoptr (GFileInfo) info = g_file_query_info (file,
+                                                                    attributes,
+                                                                    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+                                                                    cancellable,
+                                                                    NULL);
+                    if (info != NULL)
                     {
-                        const char *mime = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
-                        if (!mime)
-                            mime = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
-                        matched = nautilus_query_matches_mime_type (query, mime);
-                    }
+                        gboolean matched = TRUE;
 
-                    g_autoptr (GDateTime) mtime = g_file_info_get_modification_date_time (info);
-                    g_autoptr (GDateTime) atime = g_file_info_get_access_date_time (info);
-                    g_autoptr (GDateTime) ctime = g_file_info_get_creation_date_time (info);
+                        if (nautilus_query_has_mime_types (query))
+                        {
+                            const char *mime = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
+                            if (!mime)
+                                mime = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
+                            matched = nautilus_query_matches_mime_type (query, mime);
+                        }
 
-                    if (matched && date_range != NULL)
-                    {
-                        GDateTime *target_date = (type == NAUTILUS_SEARCH_TIME_TYPE_LAST_ACCESS) ? atime :
-                                                 (type == NAUTILUS_SEARCH_TIME_TYPE_LAST_MODIFIED) ? mtime : ctime;
-                        matched = nautilus_date_time_is_between_dates (target_date,
-                                                                       g_ptr_array_index (date_range, 0),
-                                                                       g_ptr_array_index (date_range, 1));
-                    }
+                        g_autoptr (GDateTime) mtime = g_file_info_get_modification_date_time (info);
+                        g_autoptr (GDateTime) atime = g_file_info_get_access_date_time (info);
+                        g_autoptr (GDateTime) ctime = g_file_info_get_creation_date_time (info);
 
-                    if (matched)
-                    {
-                        g_autofree char *uri = g_file_get_uri (file);
-                        NautilusSearchHit *hit = nautilus_search_hit_new (uri);
-                        nautilus_search_hit_set_fts_rank (hit, 1.0);
-                        nautilus_search_hit_set_modification_time (hit, mtime);
-                        nautilus_search_hit_set_access_time (hit, atime);
-                        nautilus_search_hit_set_creation_time (hit, ctime);
+                        if (matched && date_range != NULL)
+                        {
+                            GDateTime *target_date = (type == NAUTILUS_SEARCH_TIME_TYPE_LAST_ACCESS) ? atime :
+                                                     (type == NAUTILUS_SEARCH_TIME_TYPE_LAST_MODIFIED) ? mtime : ctime;
+                            matched = nautilus_date_time_is_between_dates (target_date,
+                                                                           g_ptr_array_index (date_range, 0),
+                                                                           g_ptr_array_index (date_range, 1));
+                        }
 
-                        nautilus_search_provider_add_hit (provider, hit);
+                        if (matched)
+                        {
+                            g_hash_table_add (seen_uris, g_strdup (uri));
+
+                            NautilusSearchHit *hit = nautilus_search_hit_new (uri);
+                            nautilus_search_hit_set_fts_rank (hit, 1.0);
+                            nautilus_search_hit_set_modification_time (hit, mtime);
+                            nautilus_search_hit_set_access_time (hit, atime);
+                            nautilus_search_hit_set_creation_time (hit, ctime);
+
+                            nautilus_search_provider_add_hit (provider, hit);
+                        }
                     }
                 }
             }
@@ -236,34 +245,91 @@ process_ripgrep_output (NautilusSearchProvider *provider,
     nautilus_search_provider_flush_hits (provider);
 }
 
+/* 1. Поиск по ИМЕНАМ файлов и папок через FD */
 static void
-run_local_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, NautilusQuery *query, const char *ini_data)
+run_fd_search (NautilusSearchProvider *provider,
+               GFile                  *toplevel,
+               NautilusQuery          *query,
+               const char             *ini_data,
+               GHashTable             *seen_uris)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
     if (!top_path || !search_text || *search_text == '\0')
         return;
 
-    gboolean search_content = nautilus_query_get_search_content (query);
+    gboolean recursive = nautilus_query_recursive (query);
+    gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
+
+    GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
+    g_ptr_array_add (argv, g_strdup ("fd"));
+    g_ptr_array_add (argv, g_strdup ("-F")); /* Fixed string, не regex */
+    g_ptr_array_add (argv, g_strdup ("-i")); /* Игнорировать регистр */
+
+    if (show_hidden)
+    {
+        g_ptr_array_add (argv, g_strdup ("--hidden"));
+        g_auto (GStrv) blacklist = parse_ini_array (ini_data, "General", "blacklist");
+        if (blacklist)
+        {
+            for (int i = 0; blacklist[i] != NULL; i++)
+            {
+                if (blacklist[i][0] != '\0')
+                {
+                    /* Убираем восклицательный знак для флага -E у fd */
+                    const char *pat = (blacklist[i][0] == '!') ? blacklist[i] + 1 : blacklist[i];
+                    g_ptr_array_add (argv, g_strdup ("-E"));
+                    g_ptr_array_add (argv, g_strdup (pat));
+                }
+            }
+        }
+    }
+
+    if (!recursive)
+    {
+        g_ptr_array_add (argv, g_strdup ("--max-depth"));
+        g_ptr_array_add (argv, g_strdup ("1"));
+    }
+
+    g_ptr_array_add (argv, g_strdup ("--"));
+    g_ptr_array_add (argv, g_strdup (search_text));
+    g_ptr_array_add (argv, g_strdup (top_path));
+    g_ptr_array_add (argv, NULL);
+
+    gint stdout_fd = -1;
+    GPid pid = 0;
+
+    if (g_spawn_async_with_pipes (NULL, (char **) argv->pdata, NULL,
+                                  G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                                  NULL, NULL, &pid, NULL, &stdout_fd, NULL, NULL))
+    {
+        process_search_output (provider, stdout_fd, pid, NULL, query, seen_uris);
+    }
+    g_ptr_array_free (argv, TRUE);
+}
+
+/* 2. Поиск по СОДЕРЖИМОМУ файлов через RIPGREP */
+static void
+run_ripgrep_search (NautilusSearchProvider *provider,
+                    GFile                  *toplevel,
+                    NautilusQuery          *query,
+                    const char             *ini_data,
+                    GHashTable             *seen_uris)
+{
+    g_autofree char *top_path = g_file_get_path (toplevel);
+    g_autofree char *search_text = nautilus_query_get_text (query);
+    if (!top_path || !search_text || *search_text == '\0')
+        return;
+
     gboolean recursive = nautilus_query_recursive (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
 
     GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
     g_ptr_array_add (argv, g_strdup ("rg"));
+    g_ptr_array_add (argv, g_strdup ("-l"));
+    g_ptr_array_add (argv, g_strdup ("-i"));
+    g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("--no-messages"));
-
-    if (search_content)
-    {
-        g_ptr_array_add (argv, g_strdup ("-l"));
-        g_ptr_array_add (argv, g_strdup ("-i"));
-        g_ptr_array_add (argv, g_strdup ("-F"));
-    }
-    else
-    {
-        g_ptr_array_add (argv, g_strdup ("--files"));
-        g_ptr_array_add (argv, g_strdup ("-g"));
-        g_ptr_array_add (argv, g_strdup_printf ("*%s*", search_text));
-    }
 
     if (show_hidden)
     {
@@ -288,11 +354,8 @@ run_local_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, NautilusQu
         g_ptr_array_add (argv, g_strdup ("1"));
     }
 
-    if (search_content)
-    {
-        g_ptr_array_add (argv, g_strdup ("--"));
-        g_ptr_array_add (argv, g_strdup (search_text));
-    }
+    g_ptr_array_add (argv, g_strdup ("--"));
+    g_ptr_array_add (argv, g_strdup (search_text));
     g_ptr_array_add (argv, g_strdup (top_path));
     g_ptr_array_add (argv, NULL);
 
@@ -303,13 +366,17 @@ run_local_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, NautilusQu
                                   G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
                                   NULL, NULL, &pid, NULL, &stdout_fd, NULL, NULL))
     {
-        process_ripgrep_output (provider, stdout_fd, pid, NULL, query);
+        process_search_output (provider, stdout_fd, pid, NULL, query, seen_uris);
     }
     g_ptr_array_free (argv, TRUE);
 }
 
+/* 3. Удаленный поиск SFTP по SSH */
 static void
-run_remote_sftp_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, NautilusQuery *query)
+run_remote_sftp_search (NautilusSearchProvider *provider,
+                        GFile                  *toplevel,
+                        NautilusQuery          *query,
+                        GHashTable             *seen_uris)
 {
     g_autofree char *uri_str = g_file_get_uri (toplevel);
     g_autoptr (GUri) uri = g_uri_parse (uri_str, G_URI_FLAGS_NONE, NULL);
@@ -325,15 +392,20 @@ run_remote_sftp_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, Naut
     if (!host || !path || !search_text || *search_text == '\0')
         return;
 
-    gboolean search_content = nautilus_query_get_search_content (query);
+    NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
     gboolean recursive = nautilus_query_recursive (query);
 
-    GString *remote_cmd = g_string_new ("rg --no-messages");
-    if (search_content)
-        g_string_append_printf (remote_cmd, " -l -i -F -- '%s'", search_text);
+    GString *remote_cmd = g_string_new ("");
+    if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+    {
+        g_string_append_printf (remote_cmd, "rg --no-messages -l -i -F -- '%s'", search_text);
+    }
     else
-        g_string_append_printf (remote_cmd, " --files -g '*%s*'", search_text);
+    {
+        /* Пытаемся запустить fd на сервере, если есть, иначе find */
+        g_string_append_printf (remote_cmd, "command -v fd >/dev/null && fd -F -i '%s'", search_text);
+    }
 
     if (show_hidden)
         g_string_append (remote_cmd, " --hidden");
@@ -375,11 +447,12 @@ run_remote_sftp_ripgrep (NautilusSearchProvider *provider, GFile *toplevel, Naut
                                   G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
                                   NULL, NULL, &pid, NULL, &stdout_fd, NULL, NULL))
     {
-        process_ripgrep_output (provider, stdout_fd, pid, uri_prefix, query);
+        process_search_output (provider, stdout_fd, pid, uri_prefix, query, seen_uris);
     }
     g_ptr_array_free (argv, TRUE);
 }
 
+/* Главный диспетчер */
 gboolean
 nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                GFile                  *toplevel,
@@ -388,16 +461,35 @@ nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
     g_autofree char *uri = g_file_get_uri (toplevel);
     g_autofree char *ini_data = load_config_content ();
 
+    g_autoptr (GHashTable) seen_uris = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+    NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
+
     if (g_file_is_native (toplevel))
     {
-        run_local_ripgrep (provider, toplevel, query, ini_data);
+        /* Режим 1: Только имя файла -> стреляет FD */
+        if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
+        {
+            run_fd_search (provider, toplevel, query, ini_data, seen_uris);
+        }
+        /* Режим 2: Имя и содержимое -> стреляют FD, затем RIPGREP */
+        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME)
+        {
+            run_fd_search (provider, toplevel, query, ini_data, seen_uris);
+            run_ripgrep_search (provider, toplevel, query, ini_data, seen_uris);
+        }
+        /* Режим 3: Только содержимое -> стреляет RIPGREP */
+        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+        {
+            run_ripgrep_search (provider, toplevel, query, ini_data, seen_uris);
+        }
+
         g_idle_add_once ((GSourceOnceFunc) nautilus_search_provider_finished, provider);
         return TRUE;
     }
 
     if (g_str_has_prefix (uri, "sftp://") && nautilus_search_ripgrep_is_remote_enabled ())
     {
-        run_remote_sftp_ripgrep (provider, toplevel, query);
+        run_remote_sftp_search (provider, toplevel, query, seen_uris);
         g_idle_add_once ((GSourceOnceFunc) nautilus_search_provider_finished, provider);
         return TRUE;
     }
