@@ -382,54 +382,46 @@ query_editor_changed_callback (NautilusQueryEditor *editor,
                                gboolean             reload,
                                NautilusWindowSlot  *self)
 {
-    nautilus_files_view_set_search_query (self->content_view, query);
+    NautilusFilesView *current_view = nautilus_window_slot_get_current_view (self);
+    gboolean is_filter_mode = nautilus_query_editor_get_current_folder_only (editor);
 
-    /* Setting search query may cause the view to load a new location. */
-    GFile *location = nautilus_files_view_get_location (self->content_view);
-    guint view_id = nautilus_window_slot_get_view_id_for_location (self, location);
+    /*
+     * РЕЖИМ 1: БЫСТРЫЙ ФИЛЬТР (FilePilot / Superfile style)
+     * Не вызываем поиск! Фильтруем модель прямо в оперативной памяти!
+     */
+    if (is_filter_mode)
+    {
+        if (current_view != NULL)
+        {
+            g_autofree char *text = nautilus_query_get_text (query);
+            nautilus_files_view_set_search_filter (current_view, text);
+        }
+        return;
+    }
 
-    nautilus_window_slot_set_location (self, location);
-    nautilus_window_slot_set_view_id (self, view_id);
+    /*
+     * РЕЖИМ 2: ГЛУБОКИЙ ПОИСК
+     * Сбрасываем in-memory фильтр и запускаем полноценный движок (ripgrep / fd)
+     */
+    if (current_view != NULL)
+    {
+        nautilus_files_view_set_search_filter (current_view, NULL);
+    }
+
+    nautilus_window_slot_search (self, query);
 }
 
 static void
 hide_query_editor (NautilusWindowSlot *self)
 {
-    NautilusFilesView *view = self->content_view;
+    NautilusFilesView *current_view = nautilus_window_slot_get_current_view (self);
+    if (current_view != NULL)
+    {
+        nautilus_files_view_set_search_filter (current_view, NULL);
+    }
 
     g_signal_handlers_disconnect_by_data (self->query_editor, self);
-
     nautilus_query_editor_set_query (self->query_editor, NULL);
-
-    if (nautilus_files_view_is_searching (view))
-    {
-        /* Save current selection to restore it after leaving search results.
-         * This allows finding a file from current folder using search, then
-         * press [Esc], and have the selected search result still selected and
-         * revealed in the unfiltered folder view. */
-        g_autolist (NautilusFile) selection = nautilus_files_view_get_selection (view);
-        NautilusSelectionSource selection_source = nautilus_files_view_get_selection_source (view);
-
-        /* Now that we have saved the search, clear the view's query. The view
-         * will immediately clear its model model and load the previous location
-         */
-        nautilus_files_view_set_search_query (view, NULL);
-
-        /* The view location has changed, update the slot location. */
-        GFile *location = nautilus_files_view_get_location (view);
-        guint view_id = nautilus_window_slot_get_view_id_for_location (self, location);
-
-        nautilus_window_slot_set_location (self, location);
-        nautilus_window_slot_set_view_id (self, view_id);
-
-        /* Apply the saved selection */
-        nautilus_files_view_set_selection (view, selection, selection_source);
-    }
-
-    if (nautilus_window_slot_get_active (self))
-    {
-        gtk_widget_grab_focus (GTK_WIDGET (gtk_widget_get_root (GTK_WIDGET (self))));
-    }
 }
 
 static GFile *

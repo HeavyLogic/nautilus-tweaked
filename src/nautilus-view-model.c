@@ -744,3 +744,52 @@ nautilus_view_model_set_cut_files (NautilusViewModel *self,
         }
     }
 }
+
+static gboolean
+search_filter_func (gpointer item,
+                    gpointer user_data)
+{
+    const char *folded_pattern = (const char *) user_data;
+    if (folded_pattern == NULL || *folded_pattern == '\0')
+    {
+        return TRUE;
+    }
+
+    NautilusViewItem *view_item = NAUTILUS_VIEW_ITEM (item);
+    NautilusFile *file = nautilus_view_item_get_file (view_item);
+    if (file == NULL)
+    {
+        return TRUE;
+    }
+
+    const char *name = nautilus_file_get_display_name (file);
+    if (name == NULL)
+    {
+        return TRUE;
+    }
+
+    /* Регистронезависимое сравнение UTF-8 в памяти */
+    g_autofree char *folded_name = g_utf8_casefold (name, -1);
+    return (strstr (folded_name, folded_pattern) != NULL);
+}
+
+void
+nautilus_view_model_set_search_filter (NautilusViewModel *self,
+                                       const char        *pattern)
+{
+    g_return_if_fail (NAUTILUS_IS_VIEW_MODEL (self));
+
+    if (pattern == NULL || *pattern == '\0')
+    {
+        nautilus_view_model_set_filter (self, NULL);
+        return;
+    }
+
+    char *folded_pattern = g_utf8_casefold (pattern, -1);
+    GtkCustomFilter *filter = gtk_custom_filter_new (search_filter_func,
+                                                     folded_pattern,
+                                                     g_free);
+
+    nautilus_view_model_set_filter (self, GTK_FILTER (filter));
+    g_object_unref (filter);
+}

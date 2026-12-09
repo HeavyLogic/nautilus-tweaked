@@ -9824,3 +9824,15 @@ nautilus_files_view_get_private_list_base (NautilusFilesView *self)
 {
     return self->list_base;
 }
+
+void
+nautilus_files_view_set_search_filter (NautilusFilesView *self,
+                                       const char        *pattern)
+{
+    g_return_if_fail (NAUTILUS_IS_FILES_VIEW (self));
+
+    if (self->model != NULL)
+    {
+        nautilus_view_model_set_search_filter (self->model, pattern);
+    }
+}

@@ -125,4 +125,7 @@ nautilus_files_view_get_private_action_group (NautilusFilesView *self);
 NautilusListBase *
 nautilus_files_view_get_private_list_base (NautilusFilesView *self);
 
+void nautilus_files_view_set_search_filter (NautilusFilesView *self,
+                                            const char        *pattern);
+
 G_END_DECLS

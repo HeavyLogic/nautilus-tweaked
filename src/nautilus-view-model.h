@@ -42,4 +42,6 @@ void nautilus_view_model_expand_as_a_tree (NautilusViewModel *self,
 void nautilus_view_model_set_cut_files (NautilusViewModel *self,
                                         GList             *cut_files);
 
+void nautilus_view_model_set_search_filter (NautilusViewModel *self,
+                                            const char        *pattern);
 G_END_DECLS
