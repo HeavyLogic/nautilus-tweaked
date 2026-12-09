@@ -3,7 +3,6 @@
 
 #include <glib.h>
 
-/* Setup gettext domain for the whole project */
 #ifndef GETTEXT_PACKAGE
 #define GETTEXT_PACKAGE "nautilus-tweaks"
 #endif
@@ -18,20 +17,28 @@ typedef struct {
     gboolean  resolve_symlinks;
     gboolean  resolve_remotes;
     gchar    *root_editor_mode;   /* "tui" or "admin" */
-    gchar    *root_editor_cmd;    /* Template for TUI, e.g. "ghostty -e sudo micro %f" */
-    gchar    *root_editor_gui;    /* GUI editor for admin://, e.g. "gnome-text-editor" */
+    gchar    *root_editor_cmd;
+    gchar    *root_editor_gui;
 
-    /* Mount settings */
-    gchar    *sftp_backend;       /* "gvfs" (native network) or "sshfs" (local folder mount) */
+    /* Search settings */
+    gchar    *max_filesize;
+    gchar   **blacklist;
+    gchar   **content_blacklist;
+
+    /* Mount & Remote settings */
+    gchar    *sftp_backend;       /* "gvfs" or "sshfs" */
     gchar   **remote_dirs;
     gchar    *emblem;
+    gboolean  search_with_ripgrep;
 
-    /* Debug settings */
+    /* Debug */
     gboolean  debug;
 } TweaksConfig;
 
 void          tweaks_i18n_init   (void);
 TweaksConfig *tweaks_config_load (void);
 void          tweaks_config_free (TweaksConfig *config);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (TweaksConfig, tweaks_config_free)
 
 #endif /* TWEAKS_CONFIG_H */
