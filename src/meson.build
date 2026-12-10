@@ -236,8 +236,6 @@ libnautilus_sources = [
   'nautilus-search-engine-recent.h',
   'nautilus-search-engine-simple.c',
   'nautilus-search-engine-simple.h',
-  'nautilus-search-ripgrep.c',
-  'nautilus-search-ripgrep.h',
   'nautilus-search-hit.c',
   'nautilus-search-hit.h',
   'nautilus-search-popover.c',
@@ -311,11 +309,40 @@ nautilus_deps = [
   tinysparql,
 ]
 
+# =========================================================================
+# TWEAKS ХЕЛПЕРЫ И МОДУЛИ
+# =========================================================================
+tweaks_inc = include_directories('tweaks')
+
+libnautilus_sources += files(
+  'tweaks/tweaks-config.c',
+  'tweaks/tweaks-config.h',
+  'tweaks/tweaks-log.c',
+  'tweaks/tweaks-log.h',
+  'tweaks/tweaks-remote.c',
+  'tweaks/tweaks-remote.h',
+  'tweaks/nautilus-search-ripgrep.c',
+  'tweaks/nautilus-search-ripgrep.h',
+  'tweaks/nautilus-tweaks-actions.c',
+  'tweaks/nautilus-tweaks-actions.h',
+  'tweaks/nautilus-tweaks-mount-gvfs.c',
+  'tweaks/nautilus-tweaks-mount-gvfs.h',
+  'tweaks/nautilus-tweaks-mount.c',
+  'tweaks/nautilus-tweaks-mount.h',
+  'tweaks/nautilus-tweaks-permissions.c',
+  'tweaks/nautilus-tweaks-permissions.h',
+)
+# =========================================================================
+
+
 libnautilus = static_library(
   'nautilus',
   libnautilus_sources,
   dependencies: nautilus_deps,
-  include_directories: nautilus_include_dirs
+  include_directories: [
+    nautilus_include_dirs,
+    tweaks_inc,
+  ]
 )
 
 libnautilus_include_dirs = include_directories('.')

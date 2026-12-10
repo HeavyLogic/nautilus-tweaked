@@ -102,3 +102,5 @@ gboolean tweaks_remote_ssh_exec_sync (const gchar  *host,
                                       /* Gets TweaksMountInfo from GFile location (supports sftp://, ftp://, gvfsd-fuse, sshfs, rclone) */
                                       TweaksMountInfo *tweaks_mount_info_get_for_location (GFile *location);
 #endif /* TWEAKS_REMOTE_H */
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (TweaksMountInfo, tweaks_mount_info_free)

@@ -6,6 +6,8 @@
 #include "nautilus-ui-utilities.h"
 #include "nautilus-file-utilities.h"
 #include "nautilus-search-popover.h"
+#include "tweaks-config.h"
+#include "tweaks-remote.h"
 
 #include <string.h>
 #include <gio/gio.h>
@@ -18,130 +20,6 @@ typedef struct {
     guint                  *pending_tasks;
 } AsyncSearchContext;
 
-static char *
-load_config_content (void)
-{
-    g_autofree char *conf_path = g_build_filename (g_get_user_config_dir (), "nautilus-tweaked", "config.ini", NULL);
-    char *contents = NULL;
-
-    if (g_file_get_contents (conf_path, &contents, NULL, NULL))
-        return contents;
-
-    return NULL;
-}
-
-static char **
-parse_ini_array (const char *ini_data, const char *section, const char *key)
-{
-    if (!ini_data || !section || !key)
-        return NULL;
-
-    g_autoptr (GPtrArray) results = g_ptr_array_new_with_free_func (g_free);
-    g_autofree char *target_section = g_strdup_printf ("[%s]", section);
-    g_autofree char *target_prefix = g_strdup_printf ("%s[]", key);
-    g_auto (GStrv) lines = g_strsplit (ini_data, "\n", -1);
-    gboolean in_target = FALSE;
-
-    for (int i = 0; lines[i] != NULL; i++)
-    {
-        char *line = g_strstrip (lines[i]);
-        if (line[0] == '\0' || line[0] == ';' || line[0] == '#')
-            continue;
-
-        if (line[0] == '[')
-        {
-            if (g_str_has_prefix (line, target_section))
-                in_target = TRUE;
-            else if (in_target)
-                break;
-            continue;
-        }
-
-        if (!in_target)
-            continue;
-
-        if (g_str_has_prefix (line, target_prefix))
-        {
-            char *eq = strchr (line, '=');
-            if (eq != NULL)
-            {
-                char *val = g_strstrip (eq + 1);
-                gsize len = strlen (val);
-                if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
-                                 (val[0] == '\'' && val[len - 1] == '\'')))
-                {
-                    val[len - 1] = '\0';
-                    val++;
-                }
-                if (val[0] != '\0')
-                    g_ptr_array_add (results, g_strdup (val));
-            }
-        }
-    }
-
-    if (results->len == 0)
-        return NULL;
-
-    g_ptr_array_add (results, NULL);
-    return (char **) g_ptr_array_free (g_steal_pointer (&results), FALSE);
-}
-
-static char *
-parse_ini_string (const char *ini_data, const char *section, const char *key, const char *def)
-{
-    if (!ini_data || !section || !key)
-        return g_strdup (def);
-
-    g_autofree char *target_section = g_strdup_printf ("[%s]", section);
-    g_auto (GStrv) lines = g_strsplit (ini_data, "\n", -1);
-    gboolean in_target = FALSE;
-
-    for (int i = 0; lines[i] != NULL; i++)
-    {
-        char *line = g_strstrip (lines[i]);
-        if (line[0] == '\0' || line[0] == ';' || line[0] == '#')
-            continue;
-
-        if (line[0] == '[')
-        {
-            in_target = g_str_has_prefix (line, target_section);
-            continue;
-        }
-
-        if (in_target && g_str_has_prefix (line, key))
-        {
-            char *eq = strchr (line, '=');
-            if (eq != NULL)
-            {
-                char *val = g_strstrip (eq + 1);
-                gsize len = strlen (val);
-                if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
-                                 (val[0] == '\'' && val[len - 1] == '\'')))
-                {
-                    val[len - 1] = '\0';
-                    val++;
-                }
-                if (val[0] != '\0')
-                    return g_strdup (val);
-            }
-        }
-    }
-
-    return g_strdup (def);
-}
-
-gboolean
-nautilus_search_ripgrep_is_remote_enabled (void)
-{
-    g_autofree char *ini_data = load_config_content ();
-    if (!ini_data)
-        return TRUE;
-
-    g_autofree char *val = parse_ini_string (ini_data, "Remote", "search_with_ripgrep", "true");
-    return (g_ascii_strcasecmp (val, "true") == 0 || g_strcmp0 (val, "1") == 0);
-}
-
-/* Парсинг буфера в памяти без блокировок интерфейса */
 static void
 process_output_buffer (NautilusSearchProvider *provider,
                        const char             *stdout_buf,
@@ -280,9 +158,8 @@ spawn_async_search_task (GPtrArray          *argv,
     g_object_unref (proc);
 }
 
-/* Команда FD */
 static void
-launch_fd (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSearchContext *ctx)
+launch_fd (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
@@ -297,20 +174,16 @@ launch_fd (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSea
     g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("-i"));
 
-    if (show_hidden)
+    if (show_hidden && config->blacklist)
     {
         g_ptr_array_add (argv, g_strdup ("--hidden"));
-        g_auto (GStrv) blacklist = parse_ini_array (ini_data, "General", "blacklist");
-        if (blacklist)
+        for (int i = 0; config->blacklist[i] != NULL; i++)
         {
-            for (int i = 0; blacklist[i] != NULL; i++)
+            if (config->blacklist[i][0] != '\0')
             {
-                if (blacklist[i][0] != '\0')
-                {
-                    const char *pat = (blacklist[i][0] == '!') ? blacklist[i] + 1 : blacklist[i];
-                    g_ptr_array_add (argv, g_strdup ("-E"));
-                    g_ptr_array_add (argv, g_strdup (pat));
-                }
+                const char *pat = (config->blacklist[i][0] == '!') ? config->blacklist[i] + 1 : config->blacklist[i];
+                g_ptr_array_add (argv, g_strdup ("-E"));
+                g_ptr_array_add (argv, g_strdup (pat));
             }
         }
     }
@@ -329,9 +202,8 @@ launch_fd (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSea
     g_ptr_array_free (argv, TRUE);
 }
 
-/* Команда RIPGREP */
 static void
-launch_rg (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSearchContext *ctx)
+launch_rg (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
@@ -348,42 +220,33 @@ launch_rg (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSea
     g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("--no-messages"));
 
-    /* Ограничение по размеру файла (по умолчанию 20M) */
-    g_autofree char *max_filesize = parse_ini_string (ini_data, "General", "max_filesize", "20M");
-    if (g_strcmp0 (max_filesize, "0") != 0 && *max_filesize != '\0')
+    if (config->max_filesize && g_strcmp0 (config->max_filesize, "0") != 0 && *config->max_filesize != '\0')
     {
         g_ptr_array_add (argv, g_strdup ("--max-filesize"));
-        g_ptr_array_add (argv, g_strdup (max_filesize));
+        g_ptr_array_add (argv, g_strdup (config->max_filesize));
     }
 
-    /* 1. Черный список бинарных расширений для поиска по контенту */
-    g_auto (GStrv) content_blacklist = parse_ini_array (ini_data, "General", "content_blacklist");
-    if (content_blacklist)
+    if (config->content_blacklist)
     {
-        for (int i = 0; content_blacklist[i] != NULL; i++)
+        for (int i = 0; config->content_blacklist[i] != NULL; i++)
         {
-            if (content_blacklist[i][0] != '\0')
+            if (config->content_blacklist[i][0] != '\0')
             {
                 g_ptr_array_add (argv, g_strdup ("-g"));
-                g_ptr_array_add (argv, g_strdup (content_blacklist[i]));
+                g_ptr_array_add (argv, g_strdup (config->content_blacklist[i]));
             }
         }
     }
 
-    /* 2. Черный список папок (при поиске со скрытыми файлами) */
-    if (show_hidden)
+    if (show_hidden && config->blacklist)
     {
         g_ptr_array_add (argv, g_strdup ("--hidden"));
-        g_auto (GStrv) blacklist = parse_ini_array (ini_data, "General", "blacklist");
-        if (blacklist)
+        for (int i = 0; config->blacklist[i] != NULL; i++)
         {
-            for (int i = 0; blacklist[i] != NULL; i++)
+            if (config->blacklist[i][0] != '\0')
             {
-                if (blacklist[i][0] != '\0')
-                {
-                    g_ptr_array_add (argv, g_strdup ("-g"));
-                    g_ptr_array_add (argv, g_strdup (blacklist[i]));
-                }
+                g_ptr_array_add (argv, g_strdup ("-g"));
+                g_ptr_array_add (argv, g_strdup (config->blacklist[i]));
             }
         }
     }
@@ -402,23 +265,18 @@ launch_rg (GFile *toplevel, NautilusQuery *query, const char *ini_data, AsyncSea
     g_ptr_array_free (argv, TRUE);
 }
 
-/* Удаленный поиск SFTP по SSH */
+/* Универсальный запуск поиска на сервере через SSH (работает для sftp:// и для /mnt/Remote/) */
 static void
-launch_remote_sftp (GFile *toplevel, NautilusQuery *query, AsyncSearchContext *ctx)
+launch_remote_ssh (GFile *toplevel, NautilusQuery *query, TweaksMountInfo *mount_info, AsyncSearchContext *ctx)
 {
-    g_autofree char *uri_str = g_file_get_uri (toplevel);
-    g_autoptr (GUri) uri = g_uri_parse (uri_str, G_URI_FLAGS_NONE, NULL);
-    if (!uri)
-        return;
-
-    const char *host = g_uri_get_host (uri);
-    const char *user = g_uri_get_user (uri);
-    int port = g_uri_get_port (uri);
-    const char *path = g_uri_get_path (uri);
-
     g_autofree char *search_text = nautilus_query_get_text (query);
-    if (!host || !path || !search_text || *search_text == '\0')
+    if (!mount_info->ssh_host || !search_text || *search_text == '\0')
         return;
+
+    /* Определяем реальный путь на сервере (например, /var/www) */
+    g_autofree char *remote_path = tweaks_remote_resolve_location_path (toplevel);
+    if (!remote_path)
+        remote_path = g_strdup ("/");
 
     NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
@@ -431,7 +289,11 @@ launch_remote_sftp (GFile *toplevel, NautilusQuery *query, AsyncSearchContext *c
     }
     else
     {
-        g_string_append_printf (remote_cmd, "command -v fd >/dev/null && fd -F -i '%s'", search_text);
+        /* Если на сервере есть fd — используем его, иначе быстрый find */
+        g_string_append_printf (remote_cmd,
+                                "if command -v fd >/dev/null 2>&1; then fd -F -i '%s'; "
+                                "else find . -iname '*%s*'; fi",
+                                search_text, search_text);
     }
 
     if (show_hidden)
@@ -440,44 +302,61 @@ launch_remote_sftp (GFile *toplevel, NautilusQuery *query, AsyncSearchContext *c
     if (!recursive)
         g_string_append (remote_cmd, " --max-depth 1");
 
-    g_string_append_printf (remote_cmd, " '%s'", path);
+    g_string_append_printf (remote_cmd, " '%s'", remote_path);
 
-    GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
-    g_ptr_array_add (argv, g_strdup ("ssh"));
-    if (port > 0)
+    /*
+     * Префикс для обратной склейки:
+     * Если это GVfs (sftp://host/path) -> префикс sftp://host
+     * Если это SSHFS папка (/mnt/Remote/host/path) -> префикс /mnt/Remote/host
+     */
+    g_autofree char *toplevel_uri = g_file_get_uri (toplevel);
+    if (g_str_has_prefix (toplevel_uri, "sftp://"))
     {
-        g_ptr_array_add (argv, g_strdup ("-p"));
-        g_ptr_array_add (argv, g_strdup_printf ("%d", port));
+        ctx->uri_prefix = g_strdup_printf ("sftp://%s", mount_info->ssh_host);
+    }
+    else if (mount_info->mount_point)
+    {
+        ctx->uri_prefix = g_strdup (mount_info->mount_point);
     }
 
-    if (user && *user != '\0')
-        g_ptr_array_add (argv, g_strdup_printf ("%s@%s", user, host));
-    else
-        g_ptr_array_add (argv, g_strdup (host));
+    /* Запускаем SSH-команду через наш хелпер из tweaks-remote! */
+    g_autoptr (GError) error = NULL;
+    GSubprocess *proc = tweaks_remote_ssh_spawn (
+        mount_info->ssh_host,
+        remote_cmd->str,
+        15,
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+        &error
+    );
 
-    g_ptr_array_add (argv, g_string_free (remote_cmd, FALSE));
+    g_string_free (remote_cmd, TRUE);
 
-    GString *prefix = g_string_new ("sftp://");
-    if (user && *user != '\0')
-        g_string_append_printf (prefix, "%s@", user);
-    g_string_append (prefix, host);
-    if (port > 0)
-        g_string_append_printf (prefix, ":%d", port);
+    if (error != NULL)
+    {
+        g_debug ("Failed to spawn remote search: %s", error->message);
+        *(ctx->pending_tasks) -= 1;
+        return;
+    }
 
-    ctx->uri_prefix = g_string_free (prefix, FALSE);
-
-    spawn_async_search_task (argv, ctx);
-    g_ptr_array_free (argv, TRUE);
+    g_subprocess_communicate_utf8_async (proc, NULL,
+                                         nautilus_search_provider_get_cancellable (ctx->provider),
+                                         on_subprocess_communicated, ctx);
+    g_object_unref (proc);
 }
 
-/* Главная точка входа для глубокого поиска */
+/* Главный диспетчер глубокого поиска */
 gboolean
 nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                GFile                  *toplevel,
                                NautilusQuery          *query)
 {
-    g_autofree char *uri = g_file_get_uri (toplevel);
-    g_autofree char *ini_data = load_config_content ();
+    g_autoptr (TweaksConfig) config = tweaks_config_load ();
+    g_autoptr (TweaksMountInfo) mount_info = tweaks_mount_info_get_for_location (toplevel);
+
+    gboolean is_ssh = (mount_info != NULL &&
+                       mount_info->mode == TWEAKS_FS_SSHFS &&
+                       mount_info->ssh_host != NULL);
+    gboolean is_real_local = (g_file_is_native (toplevel) && !is_ssh);
 
     NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
 
@@ -488,31 +367,33 @@ nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
     ctx->uri_prefix = NULL;
     ctx->pending_tasks = g_new0 (guint, 1);
 
-    if (g_file_is_native (toplevel))
+    /* 1. Честный локальный SSD */
+    if (is_real_local)
     {
         if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
         {
             *(ctx->pending_tasks) = 1;
-            launch_fd (toplevel, query, ini_data, ctx);
+            launch_fd (toplevel, query, config, ctx);
         }
         else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME)
         {
             *(ctx->pending_tasks) = 2;
-            launch_fd (toplevel, query, ini_data, ctx);
-            launch_rg (toplevel, query, ini_data, ctx);
+            launch_fd (toplevel, query, config, ctx);
+            launch_rg (toplevel, query, config, ctx);
         }
         else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
         {
             *(ctx->pending_tasks) = 1;
-            launch_rg (toplevel, query, ini_data, ctx);
+            launch_rg (toplevel, query, config, ctx);
         }
         return TRUE;
     }
 
-    if (g_str_has_prefix (uri, "sftp://") && nautilus_search_ripgrep_is_remote_enabled ())
+    /* 2. Удаленный SSH-сервер (sftp:// или смонтированный через sshfs) */
+    if (is_ssh && config->search_with_ripgrep)
     {
         *(ctx->pending_tasks) = 1;
-        launch_remote_sftp (toplevel, query, ctx);
+        launch_remote_ssh (toplevel, query, mount_info, ctx);
         return TRUE;
     }
 

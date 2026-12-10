@@ -10,7 +10,9 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
-#include "nautilus-search-ripgrep.h"
+#include "tweaks/tweaks-config.h"
+#include "tweaks/tweaks-remote.h"
+#include "tweaks/nautilus-search-ripgrep.h"
 #include "nautilus-search-engine.h"
 
 #include "nautilus-file-utilities.h"
@@ -94,22 +96,45 @@ search_engine_start_real (NautilusSearchEngine *self)
     g_autoptr (GFile) location = nautilus_query_get_location (self->query);
     g_autofree char *uri = (location != NULL) ? g_file_get_uri (location) : NULL;
 
-    gboolean is_native = (location != NULL && g_file_is_native (location));
-    gboolean is_sftp = (uri != NULL && g_str_has_prefix (uri, "sftp://"));
     gboolean is_recent = (uri != NULL && g_str_has_prefix (uri, "recent://"));
+
+    /*
+     * Анализируем локацию через наш tweaks-remote.
+     * Он распознает и sftp://, и папки /mnt/Remote/ (SSHFS), и /run/user/.../gvfs/
+     */
+    g_autoptr (TweaksMountInfo) mount_info = (location != NULL) ?
+                                            tweaks_mount_info_get_for_location (location) :
+                                            NULL;
+    gboolean is_ssh = (mount_info != NULL &&
+                       mount_info->mode == TWEAKS_FS_SSHFS &&
+                       mount_info->ssh_host != NULL);
+
+    /*
+     * ВАЖНО: Если папка смонтирована через SSHFS (/mnt/Remote/...), g_file_is_native()
+     * вернет TRUE, хотя диск удаленный! Поэтому честный локальный диск — это native и НЕ ssh.
+     */
+    gboolean is_real_local = (location != NULL && g_file_is_native (location) && !is_ssh);
+
+    g_autoptr (TweaksConfig) config = tweaks_config_load ();
+    gboolean is_ssh_rg = (is_ssh && config->search_with_ripgrep);
 
     if (is_recent)
     {
+        /* Специальный поиск в Недавних */
         search_engine_start_provider (self->recent, self);
     }
-    else if (is_native || (is_sftp && nautilus_search_ripgrep_is_remote_enabled ()))
+    else if (is_real_local || is_ssh_rg)
     {
-        /* Локально или SFTP: запускаем ИСКЛЮЧИТЕЛЬНО simple (ripgrep) */
+        /*
+         * НАШ РЕЖИМ (Локальный SSD или SSH-сервер с включенным ripgrep):
+         * Запускаем ИСКЛЮЧИТЕЛЬНО simple (fd + ripgrep).
+         * Блокируем системный localsearch и model, чтобы не тормозить.
+         */
         search_engine_start_provider (self->simple, self);
     }
     else
     {
-        /* Fallback: Google Drive, SMB, MTP */
+        /* Fallback: Google Drive, SMB, MTP, FTP или SSH с выключенным ripgrep */
         search_engine_start_provider (self->localsearch, self);
         search_engine_start_provider (self->model, self);
         search_engine_start_provider (self->simple, self);
