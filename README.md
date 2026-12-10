@@ -116,6 +116,6 @@ sudo meson install -C build
 
 ## Dependencies
 
-- **ripgrep (`rg`), `fd`** — Required for the fast search engine.
+- **ripgrep (`rg`), `fd`**: Required for the fast search engine.
 - **Runtime:** `glib2`, `gtk4`, `libadwaita`, `gvfs`, `gvfs-sftp`, `gvfs-ftp`.
-- **`sshfs`, `rclone`, `fuse3`:** for `sshfs` mount mode (optional).
+- **`sshfs`, `rclone`, `fuse3`**: optional for `sshfs` mount mode.
