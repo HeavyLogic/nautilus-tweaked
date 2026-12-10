@@ -65,72 +65,6 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 Configuration is automatically created on first launch at:  
 `~/.config/nautilus-tweaked/config.ini`
 
-```ini
-[General]
-# Terminal emulator (kgx, ptyxis, ghostty, alacritty, kitty, foot)
-terminal = kgx
-
-# IDE / code editor for opening projects (code, zed, pycharm, subl)
-ide = code
-
-# Shorten $HOME to ~ when copying paths (true / false)
-shorten_home = true
-
-# Resolve symlinks to the real target file path (true / false)
-resolve_symlinks = true
-
-# Resolve paths on mounted remote servers to real remote server paths (true / false)
-resolve_remotes = true
-
-# Mode for editing files as root: "tui" (terminal editor) or "admin" (GUI editor via admin://)
-root_editor_mode = tui
-
-# Command template for editing files as root in TUI mode (%f will be replaced by path)
-root_editor_cmd = kgx -e sudo micro %f
-
-# GUI text editor for editing files as root in "admin" mode
-root_editor_gui = gnome-text-editor
-
-# Search blacklist for ripgrep (PHP-style array syntax)
-blacklist[] = "!**/.snapshots/**"
-blacklist[] = "!**/.snapshot/**"
-blacklist[] = "!**/.Trash-*/**"
-blacklist[] = "!**/Trash/**"
-blacklist[] = "!**/.git/**"
-blacklist[] = "!**/.hg/**"
-blacklist[] = "!**/.svn/**"
-blacklist[] = "!**/.cache/**"
-blacklist[] = "!**/.var/**"
-blacklist[] = "!**/node_modules/**"
-blacklist[] = "!**/.npm/**"
-blacklist[] = "!**/.yarn/**"
-blacklist[] = "!**/.venv/**"
-blacklist[] = "!**/venv/**"
-blacklist[] = "!**/__pycache__/**"
-blacklist[] = "!**/.cargo/**"
-blacklist[] = "!**/.rustup/**"
-blacklist[] = "!**/.wine/**"
-blacklist[] = "!**/.steam/**"
-blacklist[] = "!**/lost+found/**"
-
-[Remote]
-# SFTP connection backend: "gvfs" (native network location) or "sshfs" (mount into folder)
-sftp_backend = gvfs
-
-# Comma-separated list of allowed mount directories for sshfs mode
-remote_dirs = /mnt/Remote
-
-# Emblem for mounted directories in sshfs mode
-emblem = globe
-
-# Server-side search execution via ripgrep over SSH (true / false)
-search_with_ripgrep = true
-
-[Debug]
-# Enable debug logging to ~/.config/nautilus-tweaked/debug.log (true / false)
-debug = false
-```
-
 ### Example FTP configuration in `~/.config/rclone/rclone.conf`:
 ```ini
 [old-shop]
@@ -182,6 +116,6 @@ sudo meson install -C build
 
 ## Dependencies
 
-- **ripgrep (`rg`)** — Required for the fast search engine.
+- **ripgrep (`rg`), `fd`** — Required for the fast search engine.
 - **Runtime:** `glib2`, `gtk4`, `libadwaita`, `gvfs`, `gvfs-sftp`, `gvfs-ftp`.
-- **Optional (for `sshfs` mount mode):** `sshfs`, `rclone`, `fuse3`.
+- **`sshfs`, `rclone`, `fuse3`:** for `sshfs` mount mode (optional).
