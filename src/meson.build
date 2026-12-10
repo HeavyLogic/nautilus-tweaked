@@ -316,21 +316,13 @@ tweaks_inc = include_directories('tweaks')
 
 libnautilus_sources += files(
   'tweaks/tweaks-config.c',
-  'tweaks/tweaks-config.h',
   'tweaks/tweaks-log.c',
-  'tweaks/tweaks-log.h',
   'tweaks/tweaks-remote.c',
-  'tweaks/tweaks-remote.h',
   'tweaks/nautilus-search-ripgrep.c',
-  'tweaks/nautilus-search-ripgrep.h',
   'tweaks/nautilus-tweaks-actions.c',
-  'tweaks/nautilus-tweaks-actions.h',
   'tweaks/nautilus-tweaks-mount-gvfs.c',
-  'tweaks/nautilus-tweaks-mount-gvfs.h',
   'tweaks/nautilus-tweaks-mount.c',
-  'tweaks/nautilus-tweaks-mount.h',
   'tweaks/nautilus-tweaks-permissions.c',
-  'tweaks/nautilus-tweaks-permissions.h',
 )
 # =========================================================================
 

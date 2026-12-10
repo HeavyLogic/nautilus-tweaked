@@ -7173,9 +7173,6 @@ msgstr "Аутентификация: %s"
 msgid "Enter password to connect to \"%s\":"
 msgstr "Введите пароль для подключения к «%s»:"
 
-msgid "Cancel"
-msgstr "Отмена"
-
 msgid "Connect"
 msgstr "Подключить"
 
@@ -7200,9 +7197,6 @@ msgstr "Не удалось отмонтировать точку (возмож�
 msgid "Unmount Error"
 msgstr "Ошибка размонтирования"
 
-msgid "Unmount"
-msgstr "Отмонтировать"
-
 msgid "Unmount remote server"
 msgstr "Отмонтировать удалённый сервер"
 
@@ -7211,9 +7205,6 @@ msgstr "Примонтировать сервер..."
 
 msgid "Select remote server and mount"
 msgstr "Выбрать и примонтировать удалённый сервер"
-
-msgid "Permissions"
-msgstr "Права доступа"
 
 msgid "Permissions and owner updated successfully"
 msgstr "Права и владелец успешно обновлены"
