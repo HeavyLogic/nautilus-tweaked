@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <glib/gi18n.h>
 
 #include "tweaks-config.h"
 #include "tweaks-remote.h"

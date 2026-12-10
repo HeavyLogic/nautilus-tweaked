@@ -7,6 +7,7 @@
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <string.h>
+#include <glib/gi18n.h>
 
 typedef struct _NautilusTweaksMountGvfs {
     GObject parent_instance;

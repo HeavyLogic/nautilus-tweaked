@@ -7128,3 +7128,197 @@ msgstr "Закрыть"
 
 #~ msgid "Reset zoom"
 #~ msgstr "Сбросить масштаб"
+
+
+# Nautilus Tweaked:
+msgid "Broken Symlink"
+msgstr "Битый симлинк"
+
+msgid "Target file does not exist, but link path was copied to clipboard"
+msgstr "Конечный файл не существует, но ссылка всё равно скопирована в буфер"
+
+msgid "Copy Folder Path"
+msgstr "Копировать путь к папке"
+
+msgid "Copy File Path"
+msgstr "Копировать путь к файлу"
+
+msgid "Copy Paths (%u)"
+msgstr "Копировать пути (%u)"
+
+msgid "Copy path to clipboard"
+msgstr "Копирует путь в буфер обмена"
+
+msgid "Copy current folder path to clipboard"
+msgstr "Копирует путь текущей папки в буфер обмена"
+
+msgid "Open as Root"
+msgstr "Открыть как root"
+
+msgid "Open this folder in Nautilus with administrator privileges"
+msgstr "Открыть эту папку в Nautilus с правами администратора"
+
+msgid "Open current folder in Nautilus with administrator privileges"
+msgstr "Открыть текущую папку в Nautilus с правами администратора"
+
+msgid "Process exited with an error (non-zero exit code). See ~/.config/nautilus-tweaks/debug.log"
+msgstr "Процесс завершился с ошибкой (код != 0). См. ~/.config/nautilus-tweaks/debug.log"
+
+msgid "Connection Error"
+msgstr "Ошибка подключения"
+
+msgid "Authentication: %s"
+msgstr "Аутентификация: %s"
+
+msgid "Enter password to connect to \"%s\":"
+msgstr "Введите пароль для подключения к «%s»:"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Connect"
+msgstr "Подключить"
+
+msgid "Remote Servers"
+msgstr "Удалённые серверы"
+
+msgid "All configured servers are already connected or none were found in configurations"
+msgstr "Все настроенные серверы уже подключены или не найдены в конфигурациях"
+
+msgid "Mount Server"
+msgstr "Монтирование сервера"
+
+msgid "Mount point: %s"
+msgstr "Точка: %s"
+
+msgid "Select server to connect:"
+msgstr "Выберите сервер для подключения:"
+
+msgid "Failed to unmount point (directory might be busy with another process)"
+msgstr "Не удалось отмонтировать точку (возможно, каталог занят другим процессом)"
+
+msgid "Unmount Error"
+msgstr "Ошибка размонтирования"
+
+msgid "Unmount"
+msgstr "Отмонтировать"
+
+msgid "Unmount remote server"
+msgstr "Отмонтировать удалённый сервер"
+
+msgid "Mount Server..."
+msgstr "Примонтировать сервер..."
+
+msgid "Select remote server and mount"
+msgstr "Выбрать и примонтировать удалённый сервер"
+
+msgid "Permissions"
+msgstr "Права доступа"
+
+msgid "Permissions and owner updated successfully"
+msgstr "Права и владелец успешно обновлены"
+
+msgid "Operation cancelled by user or permission denied"
+msgstr "Операция отменена пользователем или ошибка доступа"
+
+msgid "Error Changing Permissions"
+msgstr "Ошибка изменения прав"
+
+msgid "Loading users and permissions from server..."
+msgstr "Загрузка пользователей и прав с сервера..."
+
+msgid "Reading permissions..."
+msgstr "Чтение прав доступа..."
+
+msgid "Target: %s"
+msgstr "Цель: %s"
+
+msgid "Selected: %u items"
+msgstr "Выбрано объектов: %u"
+
+msgid "Owner:"
+msgstr "Владелец:"
+
+msgid "Group:"
+msgstr "Группа:"
+
+msgid "Remote: %s"
+msgstr "Удалённо: %s"
+
+msgid "_Owner:"
+msgstr "_Владелец:"
+
+msgid "_Group:"
+msgstr "_Группа:"
+
+msgid "Ot_hers:"
+msgstr "_Остальные:"
+
+msgid "O_ctal:"
+msgstr "_Octal:"
+
+msgid "Set UID"
+msgstr "Set UID"
+
+msgid "Set GID"
+msgstr "Set GID"
+
+msgid "Sticky bit"
+msgstr "Sticky bit"
+
+msgid "Add _X to directories"
+msgstr "Добавить _X для папок"
+
+msgid "Set owner, group and permissions _recursively"
+msgstr "Применить владельца, группу и права _рекурсивно"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Permissions..."
+msgstr "Права..."
+
+msgid "Change owner, group and permissions (chmod/chown)"
+msgstr "Изменить владельца, группу и права доступа (chmod/chown)"
+
+msgid "Change owner, group and permissions of current folder (chmod/chown)"
+msgstr "Изменить владельца, группу и права доступа текущей папки (chmod/chown)"
+
+msgid "_Symbolic:"
+msgstr "_Символьный:"
+
+msgid "Open in IDE"
+msgstr "Открыть в IDE"
+
+msgid "Open this directory as a project in IDE"
+msgstr "Открыть эту папку как проект в IDE"
+
+msgid "Open current directory as a project in IDE"
+msgstr "Открыть текущую папку как проект в IDE"
+
+msgid "Edit as Root"
+msgstr "Редактировать от root"
+
+msgid "Edit file with administrator privileges"
+msgstr "Редактировать файл с правами администратора"
+
+msgid "Open Server"
+msgstr "Открыть сервер"
+
+msgid "Open Server..."
+msgstr "Открыть сервер..."
+
+msgid "Connect and open remote server via GVfs"
+msgstr "Подключить и открыть удалённый сервер через GVfs"
+
+msgid "Open in Terminal"
+msgstr "Открыть в терминале"
+
+msgid "Open this directory in your preferred terminal"
+msgstr "Открыть эту папку в выбранном терминале"
+
+msgid "Open current directory in your preferred terminal"
+msgstr "Открыть текущую папку в выбранном терминале"
+
+msgid "Current Folder Only"
+msgstr "Только в Текущей Папке"

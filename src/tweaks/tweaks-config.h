@@ -3,11 +3,7 @@
 
 #include <glib.h>
 
-#ifndef GETTEXT_PACKAGE
-#define GETTEXT_PACKAGE "nautilus-tweaks"
-#endif
-
-#include <glib/gi18n-lib.h>
+G_BEGIN_DECLS
 
 typedef struct {
     /* Action settings */
@@ -35,10 +31,11 @@ typedef struct {
     gboolean  debug;
 } TweaksConfig;
 
-void          tweaks_i18n_init   (void);
 TweaksConfig *tweaks_config_load (void);
 void          tweaks_config_free (TweaksConfig *config);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (TweaksConfig, tweaks_config_free)
+
+G_END_DECLS
 
 #endif /* TWEAKS_CONFIG_H */
