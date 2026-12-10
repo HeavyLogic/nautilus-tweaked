@@ -7312,4 +7312,4 @@ msgid "Open current directory in your preferred terminal"
 msgstr "Открыть текущую папку в выбранном терминале"
 
 msgid "Current Folder Only"
-msgstr "Только в Текущей Папке"
+msgstr "Только в текущей папке"
