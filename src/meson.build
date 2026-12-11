@@ -325,7 +325,7 @@ libnautilus_sources += files(
   'tweaks/modules/tweaks-mount.c',
   'tweaks/modules/tweaks-mount-gvfs.c',
   'tweaks/modules/tweaks-permissions.c',
-  'tweaks/modules/tweaks-search-ripgrep.c',
+  'tweaks/modules/tweaks-search.c',
 )
 # =========================================================================
 

@@ -1,7 +1,7 @@
-#define G_LOG_DOMAIN "tweaks-ripgrep"
+#define G_LOG_DOMAIN "tweaks-search"
 
 #include <config.h>
-#include "tweaks-ripgrep.h"
+#include "tweaks-search.h"
 #include "nautilus-search-hit.h"
 #include "nautilus-ui-utilities.h"
 #include "nautilus-file-utilities.h"
