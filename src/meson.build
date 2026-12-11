@@ -315,14 +315,17 @@ nautilus_deps = [
 tweaks_inc = include_directories('tweaks')
 
 libnautilus_sources += files(
-  'tweaks/tweaks-config.c',
-  'tweaks/tweaks-log.c',
-  'tweaks/tweaks-remote.c',
-  'tweaks/nautilus-search-ripgrep.c',
-  'tweaks/nautilus-tweaks-actions.c',
-  'tweaks/nautilus-tweaks-mount-gvfs.c',
-  'tweaks/nautilus-tweaks-mount.c',
-  'tweaks/nautilus-tweaks-permissions.c',
+  # Утилиты и хелперы
+  'tweaks/utils/tweaks-config.c',
+  'tweaks/utils/tweaks-log.c',
+  'tweaks/utils/tweaks-remote.c',
+
+  # Функциональные модули
+  'tweaks/modules/tweaks-actions.c',
+  'tweaks/modules/tweaks-mount.c',
+  'tweaks/modules/tweaks-mount-gvfs.c',
+  'tweaks/modules/tweaks-permissions.c',
+  'tweaks/modules/tweaks-search-ripgrep.c',
 )
 # =========================================================================
 

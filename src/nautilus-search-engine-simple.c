@@ -21,7 +21,7 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
-#include "tweaks/nautilus-search-ripgrep.h"
+#include "tweaks/modules/tweaks-ripgrep.h"
 #include "nautilus-search-engine-simple.h"
 
 #include "nautilus-file-utilities.h"

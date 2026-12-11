@@ -63,7 +63,7 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 ## Configuration
 
 Configuration is automatically created on first launch at:  
-`~/.config/nautilus-tweaked/config.ini`
+`~/.config/nautilus/tweaks-config.ini`
 
 ### Example FTP configuration in `~/.config/rclone/rclone.conf`:
 ```ini

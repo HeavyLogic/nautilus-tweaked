@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <glib/gi18n.h>
 
-#include "tweaks-config.h"
-#include "tweaks-log.h"
-#include "tweaks-remote.h"
-#include "nautilus-tweaks-mount-gvfs.h"
+#include "../utils/tweaks-config.h"
+#include "../utils/tweaks-log.h"
+#include "../utils/tweaks-remote.h"
+#include "tweaks-mount-gvfs.h"
 
 static guint g_mount_action_counter = 0;
 
@@ -185,7 +185,7 @@ on_mount_communicated (GObject *source_object, GAsyncResult *res, gpointer user_
         else if (err)
             err_msg = g_strdup (err->message);
         else
-            err_msg = g_strdup (_("Process exited with an error (non-zero exit code). See ~/.config/nautilus-tweaks/debug.log"));
+            err_msg = g_strdup (_("Process exited with an error (non-zero exit code). See ~/.config/nautilus/tweaks-debug.log"));
 
         log_debug ("Mount error for %s: %s", data->server_name, err_msg);
 

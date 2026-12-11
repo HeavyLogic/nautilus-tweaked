@@ -11,7 +11,7 @@ gboolean nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                         GFile                  *toplevel,
                                         NautilusQuery          *query);
 
-/* Проверяет флаг [Remote] -> search_with_ripgrep в config.ini */
+/* Проверяет флаг [Remote] -> search_with_ripgrep в tweaks-config.ini */
 gboolean nautilus_search_ripgrep_is_remote_enabled (void);
 
 G_END_DECLS

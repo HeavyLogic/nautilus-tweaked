@@ -1,13 +1,13 @@
-#define G_LOG_DOMAIN "nautilus-search-ripgrep"
+#define G_LOG_DOMAIN "tweaks-ripgrep"
 
 #include <config.h>
-#include "nautilus-search-ripgrep.h"
+#include "tweaks-ripgrep.h"
 #include "nautilus-search-hit.h"
 #include "nautilus-ui-utilities.h"
 #include "nautilus-file-utilities.h"
 #include "nautilus-search-popover.h"
-#include "tweaks-config.h"
-#include "tweaks-remote.h"
+#include "../utils/tweaks-config.h"
+#include "../utils/tweaks-remote.h"
 
 #include <string.h>
 #include <gio/gio.h>

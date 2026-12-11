@@ -8,8 +8,8 @@
 #include <limits.h>
 #include <glib/gi18n.h>
 
-#include "tweaks-config.h"
-#include "tweaks-remote.h"
+#include "../utils/tweaks-config.h"
+#include "../utils/tweaks-remote.h"
 
 /* Counter for generating unique menu item IDs */
 static guint g_action_counter = 0;

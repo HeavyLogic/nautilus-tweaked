@@ -10,9 +10,9 @@
 #include <errno.h>
 #include <glib/gi18n.h>
 
-#include "tweaks-config.h"
-#include "tweaks-log.h"
-#include "tweaks-remote.h"
+#include "../utils/tweaks-config.h"
+#include "../utils/tweaks-log.h"
+#include "../utils/tweaks-remote.h"
 
 static guint g_permissions_action_counter = 0;
 static GtkWidget *g_active_dialog_window = NULL;

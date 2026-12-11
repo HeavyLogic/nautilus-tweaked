@@ -10,9 +10,9 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
-#include "tweaks/tweaks-config.h"
-#include "tweaks/tweaks-remote.h"
-#include "tweaks/nautilus-search-ripgrep.h"
+#include "tweaks/utils/tweaks-config.h"
+#include "tweaks/utils/tweaks-remote.h"
+#include "tweaks/modules/tweaks-ripgrep.h"
 #include "nautilus-search-engine.h"
 
 #include "nautilus-file-utilities.h"

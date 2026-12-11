@@ -7161,8 +7161,8 @@ msgstr "Открыть эту папку в Nautilus с правами адми�
 msgid "Open current folder in Nautilus with administrator privileges"
 msgstr "Открыть текущую папку в Nautilus с правами администратора"
 
-msgid "Process exited with an error (non-zero exit code). See ~/.config/nautilus-tweaks/debug.log"
-msgstr "Процесс завершился с ошибкой (код != 0). См. ~/.config/nautilus-tweaks/debug.log"
+msgid "Process exited with an error (non-zero exit code). See ~/.config/nautilus/tweaks-debug.log"
+msgstr "Процесс завершился с ошибкой (код != 0). См. ~/.config/nautilus/tweaks-debug.log"
 
 msgid "Connection Error"
 msgstr "Ошибка подключения"

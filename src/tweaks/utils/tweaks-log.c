@@ -26,7 +26,7 @@ is_debug_enabled (void)
 }
 
 /* -------------------------------------------------------------------------- */
-/* Logging to ~/.config/nautilus-tweaks/debug.log                             */
+/* Logging to ~/.config/nautilus/tweaks-debug.log                             */
 /* -------------------------------------------------------------------------- */
 
 void
@@ -36,9 +36,9 @@ log_debug (const gchar *format, ...)
         return;
 
     const gchar *config_dir = g_get_user_config_dir ();
-    g_autofree gchar *log_dir = g_build_filename (config_dir, "nautilus-tweaks", NULL);
+    g_autofree gchar *log_dir = g_build_filename (config_dir, "nautilus", NULL);
     g_mkdir_with_parents (log_dir, 0755);
-    g_autofree gchar *log_path = g_build_filename (log_dir, "debug.log", NULL);
+    g_autofree gchar *log_path = g_build_filename (log_dir, "tweaks-debug.log", NULL);
 
     FILE *fp = fopen (log_path, "a");
     if (!fp)

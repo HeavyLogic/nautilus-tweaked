@@ -183,9 +183,9 @@ tweaks_config_load (void)
     config->search_with_ripgrep = TRUE;
     config->debug               = FALSE;
 
-    /* Правильный путь: ~/.config/nautilus-tweaked/config.ini */
+    /* Правильный путь: ~/.config/nautilus/tweaks-config.ini */
     const gchar *config_dir = g_get_user_config_dir ();
-    g_autofree gchar *config_path = g_build_filename (config_dir, "nautilus-tweaked", "config.ini", NULL);
+    g_autofree gchar *config_path = g_build_filename (config_dir, "nautilus", "tweaks-config.ini", NULL);
 
     ensure_default_config_exists (config_path);
 

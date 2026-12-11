@@ -1,7 +1,7 @@
-#include "nautilus-tweaks-mount-gvfs.h"
-#include "tweaks-config.h"
-#include "tweaks-log.h"
-#include "tweaks-remote.h"
+#include "tweaks-mount-gvfs.h"
+#include "../utils/tweaks-config.h"
+#include "../utils/tweaks-log.h"
+#include "../utils/tweaks-remote.h"
 
 #include <nautilus-extension.h>
 #include <gtk/gtk.h>
