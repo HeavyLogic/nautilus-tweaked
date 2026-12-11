@@ -38,6 +38,7 @@ typedef struct {
     gboolean  debug;
 } TweaksConfig;
 
+void          tweaks_i18n_init   (void);
 TweaksConfig *tweaks_config_load (void);
 void          tweaks_config_free (TweaksConfig *config);
 
