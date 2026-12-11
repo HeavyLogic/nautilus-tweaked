@@ -386,11 +386,27 @@ query_editor_changed_callback (NautilusQueryEditor *editor,
     gboolean is_filter_mode = nautilus_query_editor_get_current_folder_only (editor);
 
     /*
-     * РЕЖИМ 1: БЫСТРЫЙ ФИЛЬТР (FilePilot / Superfile style)
-     * Не вызываем поиск! Фильтруем модель прямо в оперативной памяти!
+     * РЕЖИМ 1: БЫСТРЫЙ ФИЛЬТР (In-Memory)
      */
     if (is_filter_mode)
     {
+        GFile *current_loc = nautilus_window_slot_get_current_location (self);
+
+        /*
+         * ЗАЩИТА: Если окно сейчас находилось в режиме глубокого поиска (search://),
+         * выходим из поиска обратно в реальную директорию на диске!
+         */
+        if (current_loc != NULL && g_file_has_uri_scheme (current_loc, "search"))
+        {
+            GFile *real_location = nautilus_query_get_location (query);
+            if (real_location != NULL)
+            {
+                /* Отменяем поиск и возвращаем обычный вид папки */
+                nautilus_window_slot_open_location_full (self, real_location, 0, NULL);
+                current_view = nautilus_window_slot_get_current_view (self);
+            }
+        }
+
         if (current_view != NULL)
         {
             g_autofree char *text = nautilus_query_get_text (query);
@@ -401,7 +417,6 @@ query_editor_changed_callback (NautilusQueryEditor *editor,
 
     /*
      * РЕЖИМ 2: ГЛУБОКИЙ ПОИСК
-     * Сбрасываем in-memory фильтр и запускаем полноценный движок (ripgrep / fd)
      */
     if (current_view != NULL)
     {
@@ -3025,7 +3040,6 @@ nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
 
     if (!is_search_open)
     {
-        /* 1. Если поиск был закрыт: открываем его в режиме фильтра */
         nautilus_query_editor_set_current_folder_only (self->query_editor, TRUE);
         g_last_filter_mode = TRUE;
 
@@ -3034,8 +3048,18 @@ nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
     }
     else
     {
-        /* 2. Если поиск уже открыт: переключаем режим на лету */
         nautilus_query_editor_toggle_current_folder_only (self->query_editor);
         g_last_filter_mode = nautilus_query_editor_get_current_folder_only (self->query_editor);
+
+        /*
+         * Если мы переключились в режим фильтра прямо во время глубокого поиска:
+         * триггерим обновление, чтобы выйти из search:// в нормальную папку!
+         */
+        if (g_last_filter_mode)
+        {
+            query_editor_changed_callback (self->query_editor,
+                                           nautilus_window_slot_get_query (self),
+                                           TRUE, self);
+        }
     }
 }
