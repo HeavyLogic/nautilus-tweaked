@@ -12,7 +12,7 @@
 #include <config.h>
 #include "tweaks/utils/tweaks-config.h"
 #include "tweaks/utils/tweaks-remote.h"
-#include "tweaks/modules/tweaks-seach.h"
+#include "tweaks/modules/tweaks-search.h"
 #include "nautilus-search-engine.h"
 
 #include "nautilus-file-utilities.h"
