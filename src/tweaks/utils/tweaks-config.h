@@ -3,6 +3,13 @@
 
 #include <glib.h>
 
+/* Setup gettext domain for the whole project */
+#ifndef GETTEXT_PACKAGE
+#define GETTEXT_PACKAGE "nautilus-tweaked"
+#endif
+
+#include <glib/gi18n-lib.h>
+
 G_BEGIN_DECLS
 
 typedef struct {

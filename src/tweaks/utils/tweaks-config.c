@@ -2,6 +2,22 @@
 #include <gio/gio.h>
 #include <string.h>
 
+#define LOCALEDIR "/usr/share/locale"
+
+void
+tweaks_i18n_init (void)
+{
+    static gsize initialized = 0;
+
+    /* Thread-safe one-time initialization */
+    if (g_once_init_enter (&initialized))
+    {
+        bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
+        bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
+        g_once_init_leave (&initialized, 1);
+    }
+}
+
 static const gchar default_config_content[] =
     "[General]\n"
     "# Terminal emulator (kgx, ptyxis, ghostty, alacritty, kitty, foot; supports wrappers)\n"
@@ -167,6 +183,8 @@ ensure_default_config_exists (const gchar *config_path)
 TweaksConfig *
 tweaks_config_load (void)
 {
+    tweaks_i18n_init();
+    
     TweaksConfig *config = g_new0 (TweaksConfig, 1);
     config->ide                 = g_strdup ("code");
     config->terminal            = g_strdup ("kgx");

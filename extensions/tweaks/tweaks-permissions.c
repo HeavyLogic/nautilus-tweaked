@@ -8,7 +8,7 @@
 #include <grp.h>
 #include <sys/stat.h>
 #include <errno.h>
-#include <glib/gi18n.h>
+// #include <glib/gi18n.h>
 
 #include "../utils/tweaks-config.h"
 #include "../utils/tweaks-log.h"
