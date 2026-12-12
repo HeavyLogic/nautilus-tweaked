@@ -180,6 +180,7 @@ static void nautilus_window_slot_set_loading (NautilusWindowSlot *self,
 static void nautilus_window_slot_update_title (NautilusWindowSlot *self);
 static void nautilus_window_slot_set_search_visible (NautilusWindowSlot *self,
                                                      gboolean            visible);
+static GFile *nautilus_window_slot_get_current_location (NautilusWindowSlot *self);
 static void nautilus_window_slot_set_location (NautilusWindowSlot *self,
                                                GFile              *location);
 static void nautilus_window_slot_set_viewed_file (NautilusWindowSlot *self,
@@ -402,7 +403,7 @@ query_editor_changed_callback (NautilusQueryEditor *editor,
             if (real_location != NULL)
             {
                 /* Отменяем поиск и возвращаем обычный вид папки */
-                nautilus_window_slot_open_location_full (self, real_location, 0, NULL);
+                nautilus_window_slot_open_location_full (self, real_location, 0);
                 current_view = nautilus_window_slot_get_current_view (self);
             }
         }
@@ -3048,18 +3049,12 @@ nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
     }
     else
     {
+        /*
+         * Переключаем свитч в поповере.
+         * Это автоматически вызовет сигнал notify::active -> search_popover_current_folder_only_changed_cb,
+         * который сам вызовет query_editor_changed_callback и корректно переключит режим!
+         */
         nautilus_query_editor_toggle_current_folder_only (self->query_editor);
         g_last_filter_mode = nautilus_query_editor_get_current_folder_only (self->query_editor);
-
-        /*
-         * Если мы переключились в режим фильтра прямо во время глубокого поиска:
-         * триггерим обновление, чтобы выйти из search:// в нормальную папку!
-         */
-        if (g_last_filter_mode)
-        {
-            query_editor_changed_callback (self->query_editor,
-                                           nautilus_window_slot_get_query (self),
-                                           TRUE, self);
-        }
     }
 }

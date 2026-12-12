@@ -4,7 +4,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <glib/gi18n.h>
 
 static GtkWidget *g_active_chooser_window = NULL;
 
