@@ -51,6 +51,8 @@
 #include "nautilus-monitor.h"
 #include "nautilus-ui-utilities.h"
 
+static gboolean g_last_filter_mode = TRUE;
+
 enum
 {
     PROP_ACTIVE = 1,
@@ -375,14 +377,64 @@ query_editor_focus_view_callback (NautilusQueryEditor *editor,
 }
 
 static void
+exit_search_mode (NautilusWindowSlot *self)
+{
+    NautilusFilesView *view = self->content_view;
+
+    if (view != NULL && nautilus_files_view_is_searching (view))
+    {
+        g_autolist (NautilusFile) selection = nautilus_files_view_get_selection (view);
+        NautilusSelectionSource selection_source = nautilus_files_view_get_selection_source (view);
+
+        /* Сбрасываем поисковый запрос: вид моментально возвращает обычную папку */
+        nautilus_files_view_set_search_query (view, NULL);
+
+        GFile *location = nautilus_files_view_get_location (view);
+        guint view_id = nautilus_window_slot_get_view_id_for_location (self, location);
+
+        nautilus_window_slot_set_location (self, location);
+        nautilus_window_slot_set_view_id (self, view_id);
+
+        nautilus_files_view_set_selection (view, selection, selection_source);
+    }
+}
+
+static void
 query_editor_changed_callback (NautilusQueryEditor *editor,
                                NautilusQuery       *query,
                                gboolean             reload,
                                NautilusWindowSlot  *self)
 {
+    NautilusFilesView *view = self->content_view;
+    gboolean is_filter_mode = nautilus_query_editor_get_current_folder_only (editor);
+
+    /*
+     * РЕЖИМ 1: БЫСТРЫЙ ФИЛЬТР (In-Memory)
+     */
+    if (is_filter_mode)
+    {
+        /* Если окно было в режиме глубокого поиска (search://) — выходим из него обратно в папку! */
+        exit_search_mode (self);
+
+        if (view != NULL)
+        {
+            g_autofree char *text = (query != NULL) ? nautilus_query_get_text (query) : NULL;
+            nautilus_files_view_set_search_filter (view, text);
+        }
+        return;
+    }
+
+    /*
+     * РЕЖИМ 2: ГЛУБОКИЙ ПОИСК
+     */
+    if (view != NULL)
+    {
+        nautilus_files_view_set_search_filter (view, NULL);
+    }
+
+    /* Родной запуск глубокого поиска 51.2 */
     nautilus_files_view_set_search_query (self->content_view, query);
 
-    /* Setting search query may cause the view to load a new location. */
     GFile *location = nautilus_files_view_get_location (self->content_view);
     guint view_id = nautilus_window_slot_get_view_id_for_location (self, location);
 
@@ -395,34 +447,17 @@ hide_query_editor (NautilusWindowSlot *self)
 {
     NautilusFilesView *view = self->content_view;
 
+    if (view != NULL)
+    {
+        nautilus_files_view_set_search_filter (view, NULL);
+    }
+
     g_signal_handlers_disconnect_by_data (self->query_editor, self);
 
     nautilus_query_editor_set_query (self->query_editor, NULL);
 
-    if (nautilus_files_view_is_searching (view))
-    {
-        /* Save current selection to restore it after leaving search results.
-         * This allows finding a file from current folder using search, then
-         * press [Esc], and have the selected search result still selected and
-         * revealed in the unfiltered folder view. */
-        g_autolist (NautilusFile) selection = nautilus_files_view_get_selection (view);
-        NautilusSelectionSource selection_source = nautilus_files_view_get_selection_source (view);
-
-        /* Now that we have saved the search, clear the view's query. The view
-         * will immediately clear its model model and load the previous location
-         */
-        nautilus_files_view_set_search_query (view, NULL);
-
-        /* The view location has changed, update the slot location. */
-        GFile *location = nautilus_files_view_get_location (view);
-        guint view_id = nautilus_window_slot_get_view_id_for_location (self, location);
-
-        nautilus_window_slot_set_location (self, location);
-        nautilus_window_slot_set_view_id (self, view_id);
-
-        /* Apply the saved selection */
-        nautilus_files_view_set_selection (view, selection, selection_source);
-    }
+    /* РОДНОЙ БЛОК ОТМЕНЫ ПОИСКА: */
+    exit_search_mode (self);
 
     if (nautilus_window_slot_get_active (self))
     {
@@ -876,6 +911,7 @@ nautilus_window_slot_constructed (GObject *object)
     /* We want to keep alive the query editor betwen additions and removals on the
      * UI, specifically when the toolbar adds or removes it */
     g_object_ref_sink (self->query_editor);
+    nautilus_query_editor_set_current_folder_only (self->query_editor, g_last_filter_mode);
 
     self->banner = ADW_BANNER (adw_banner_new (""));
     gtk_box_append (GTK_BOX (self->vbox),
@@ -3019,4 +3055,26 @@ nautilus_window_slot_go_down (NautilusWindowSlot *self)
     g_object_unref (child);
     down_list = g_list_delete_link (down_list, down_list);
     self->down_list = g_steal_pointer (&down_list);
+}
+
+void
+nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
+{
+    g_return_if_fail (NAUTILUS_IS_WINDOW_SLOT (self));
+
+    gboolean is_search_open = gtk_widget_get_visible (GTK_WIDGET (self->query_editor));
+
+    if (!is_search_open)
+    {
+        nautilus_query_editor_set_current_folder_only (self->query_editor, TRUE);
+        g_last_filter_mode = TRUE;
+
+        nautilus_window_slot_set_search_visible (self, TRUE);
+        nautilus_query_editor_select_all_text (self->query_editor);
+    }
+    else
+    {
+        nautilus_query_editor_toggle_current_folder_only (self->query_editor);
+        g_last_filter_mode = nautilus_query_editor_get_current_folder_only (self->query_editor);
+    }
 }
