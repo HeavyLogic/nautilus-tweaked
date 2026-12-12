@@ -82,8 +82,5 @@ shared_module(
 )
 
 if fs.is_dir('po')
-  i18n.gettext('nautilus-tweaked',
-    preset: 'glib',
-    data_dirs: 'po'
-  )
+  subdir('po')
 endif
