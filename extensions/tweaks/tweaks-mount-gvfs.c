@@ -1,13 +1,16 @@
 #include "tweaks-mount-gvfs.h"
-#include "../utils/tweaks-config.h"
-#include "../utils/tweaks-log.h"
-#include "../utils/tweaks-remote.h"
+
+#include "tweaks-config.h"
+#include "tweaks-log.h"
+#include "tweaks-remote.h"
+
+#define GETTEXT_PACKAGE "nautilus-tweaked"
+#include <glib/gi18n-lib.h>
 
 #include <nautilus-extension.h>
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <string.h>
-// #include <glib/gi18n.h>
 
 typedef struct _NautilusTweaksMountGvfs {
     GObject parent_instance;

@@ -2,6 +2,9 @@
 #include "tweaks-config.h"
 #include "tweaks-log.h"
 
+#define GETTEXT_PACKAGE "nautilus-tweaked"
+#include <glib/gi18n-lib.h>
+
 #include <stdio.h>
 #include <string.h>
 

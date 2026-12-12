@@ -1,4 +1,9 @@
 #include "tweaks-config.h"
+
+#define GETTEXT_PACKAGE "nautilus-tweaked"
+#include <glib/gi18n-lib.h>
+#include <libintl.h>
+
 #include <gio/gio.h>
 #include <string.h>
 

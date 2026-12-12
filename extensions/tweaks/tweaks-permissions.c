@@ -1,3 +1,10 @@
+#include "tweaks-config.h"
+#include "tweaks-log.h"
+#include "tweaks-remote.h"
+
+#define GETTEXT_PACKAGE "nautilus-tweaked"
+#include <glib/gi18n-lib.h>
+
 #include <nautilus-extension.h>
 #include <gtk/gtk.h>
 #include <gio/gio.h>
@@ -8,11 +15,6 @@
 #include <grp.h>
 #include <sys/stat.h>
 #include <errno.h>
-// #include <glib/gi18n.h>
-
-#include "../utils/tweaks-config.h"
-#include "../utils/tweaks-log.h"
-#include "../utils/tweaks-remote.h"
 
 static guint g_permissions_action_counter = 0;
 static GtkWidget *g_active_dialog_window = NULL;
