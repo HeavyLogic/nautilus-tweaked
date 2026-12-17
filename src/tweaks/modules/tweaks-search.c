@@ -109,10 +109,23 @@ on_subprocess_communicated (GObject      *source_object,
     AsyncSearchContext *ctx = (AsyncSearchContext *) user_data;
     GSubprocess *proc = G_SUBPROCESS (source_object);
     g_autofree char *stdout_buf = NULL;
+    g_autoptr (GError) error = NULL;
 
-    g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, NULL, NULL);
+    /* Отписываемся от сигнала отмены, так как процесс уже завершился */
+    GCancellable *cancellable = nautilus_search_provider_get_cancellable (ctx->provider);
+    gulong handler_id = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (proc), "cancel-handler-id"));
+    if (handler_id > 0 && cancellable != NULL)
+    {
+        g_cancellable_disconnect (cancellable, handler_id);
+    }
 
-    if (stdout_buf != NULL)
+    g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, NULL, &error);
+
+    /*
+     * ЕСЛИ ПОИСК БЫЛ ОТМЕНЕН (Esc или новый запрос):
+     * Игнорируем остаточный вывод и ничего не добавляем в окно!
+     */
+    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) && stdout_buf != NULL)
     {
         process_output_buffer (ctx->provider, stdout_buf, ctx->uri_prefix, ctx->query, ctx->seen_uris);
     }
@@ -128,6 +141,14 @@ on_subprocess_communicated (GObject      *source_object,
         g_object_unref (ctx->query);
         g_free (ctx);
     }
+}
+
+static void
+on_search_cancelled (GCancellable *cancellable,
+                     GSubprocess  *proc)
+{
+    /* Посылаем процессу немедленный сигнал на уничтожение (аналог kill -9) */
+    g_subprocess_force_exit (proc);
 }
 
 static void
@@ -152,8 +173,36 @@ spawn_async_search_task (GPtrArray          *argv,
         return;
     }
 
+    GCancellable *cancellable = nautilus_search_provider_get_cancellable (ctx->provider);
+    gulong cancel_handler_id = 0;
+
+    /*
+     * Если отмена уже произошла до запуска — сразу убиваем
+     */
+    if (g_cancellable_is_cancelled (cancellable))
+    {
+        g_subprocess_force_exit (proc);
+        *(ctx->pending_tasks) -= 1;
+        g_object_unref (proc);
+        return;
+    }
+
+    /*
+     * Подписываемся на отмену: при Esc или новом поиске сработает on_search_cancelled
+     */
+    if (cancellable != NULL)
+    {
+        cancel_handler_id = g_cancellable_connect (cancellable,
+                                                   G_CALLBACK (on_search_cancelled),
+                                                   g_object_ref (proc),
+                                                   g_object_unref);
+    }
+
+    /* Сохраняем handler_id, чтобы отписаться по нормальному завершению */
+    g_object_set_data (G_OBJECT (proc), "cancel-handler-id", GUINT_TO_POINTER (cancel_handler_id));
+
     g_subprocess_communicate_utf8_async (proc, NULL,
-                                         nautilus_search_provider_get_cancellable (ctx->provider),
+                                         cancellable,
                                          on_subprocess_communicated, ctx);
     g_object_unref (proc);
 }
