@@ -415,38 +415,8 @@ query_editor_changed_callback (NautilusQueryEditor *editor,
     {
         if (view != NULL && nautilus_files_view_is_searching (view))
         {
-            GtkWidget *text_widget = nautilus_query_editor_get_text_widget (editor);
-            GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
-            GtkWidget *focus_widget = (root != NULL) ? gtk_window_get_focus (GTK_WINDOW (root)) : NULL;
-
-            /* Запоминаем точную позицию каретки в тексте */
-            int caret_pos = (text_widget != NULL) ? gtk_editable_get_position (GTK_EDITABLE (text_widget)) : -1;
-            g_autofree char *text = (query != NULL) ? nautilus_query_get_text (query) : NULL;
-
             exit_search_mode (self);
             view = self->content_view;
-
-            nautilus_window_slot_set_search_visible (self, TRUE);
-
-            if (text != NULL && text_widget != NULL)
-            {
-                gtk_editable_set_text (GTK_EDITABLE (text_widget), text);
-
-                /* Если пользователь печатал в поиске — восстанавливаем каретку на то же место */
-                if (focus_widget == text_widget)
-                {
-                    gtk_widget_grab_focus (text_widget);
-                    if (caret_pos >= 0)
-                    {
-                        gtk_editable_set_position (GTK_EDITABLE (text_widget), caret_pos);
-                    }
-                }
-                /* Если фокус был в списке файлов — не трогаем его, возвращаем списку */
-                else if (focus_widget != NULL)
-                {
-                    gtk_widget_grab_focus (focus_widget);
-                }
-            }
         }
 
         if (view != NULL)
@@ -3098,21 +3068,13 @@ nautilus_window_slot_toggle_filter_mode (NautilusWindowSlot *self)
 
     if (!is_search_open)
     {
-        /* Открываем поиск с нуля по Ctrl+E */
         nautilus_query_editor_set_current_folder_only (self->query_editor, TRUE);
         g_last_filter_mode = TRUE;
 
         nautilus_window_slot_set_search_visible (self, TRUE);
-        /* Курсор ставится в конец строки без навязчивого выделения всего текста */
-        GtkWidget *text_w = nautilus_query_editor_get_text_widget (self->query_editor);
-        if (text_w != NULL)
-        {
-            gtk_editable_set_position (GTK_EDITABLE (text_w), -1);
-        }
     }
     else
     {
-        /* Переключаем режим на лету: фокус не дергается */
         nautilus_query_editor_toggle_current_folder_only (self->query_editor);
         g_last_filter_mode = nautilus_query_editor_get_current_folder_only (self->query_editor);
     }
