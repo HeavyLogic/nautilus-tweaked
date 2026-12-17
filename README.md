@@ -3,6 +3,8 @@
 A tailored fork of GNOME Files (Nautilus) built for developers, system administrators, and power users.  
 Combines deep core engine patches (ripgrep search, session restore, uncapped starring) with built-in native C extensions for server management and remote workflows.
 
+> Note: This fork is under heavy development. Some things may be broken. See the TODO list below.
+
 <a href="screenshots/1.webp" target="_blank">
   <img src="screenshots/1.webp" width="300" alt="screenshot">
 </a>
@@ -46,6 +48,7 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 
 ## TODO:
 
+- Search in `sftp://` doesn't work
 - Remove mount icons on Nautilus start
 - Disableable actions
 - Copying paths such as `admin://` does not work
