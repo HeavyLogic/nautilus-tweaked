@@ -52,13 +52,12 @@ void     nautilus_search_popover_set_current_folder_only (NautilusSearchPopover 
                                                           gboolean               current_folder_only);
 
 typedef enum {
-    NAUTILUS_SEARCH_MATCH_FILENAME_ONLY,
-    NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME,
-    NAUTILUS_SEARCH_MATCH_CONTENT_ONLY
+    NAUTILUS_SEARCH_MATCH_FILENAME_ONLY = 0,
+    NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME = 1,
+    NAUTILUS_SEARCH_MATCH_CONTENT_ONLY = 2
 } NautilusSearchMatchMode;
 
 NautilusSearchMatchMode nautilus_search_popover_get_match_mode (NautilusSearchPopover *popover);
 void                    nautilus_search_popover_set_match_mode (NautilusSearchPopover *popover,
-                                                                NautilusSearchMatchMode mode);
-      
+                                                                NautilusSearchMatchMode mode);  
 G_END_DECLS

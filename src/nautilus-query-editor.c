@@ -1012,3 +1012,10 @@ nautilus_query_editor_set_current_folder_only (NautilusQueryEditor *editor,
     nautilus_search_popover_set_current_folder_only (
         NAUTILUS_SEARCH_POPOVER (editor->popover), current_folder_only);
 }
+
+GtkWidget *
+nautilus_query_editor_get_text_widget (NautilusQueryEditor *editor)
+{
+    g_return_val_if_fail (NAUTILUS_IS_QUERY_EDITOR (editor), NULL);
+    return editor->text;
+}

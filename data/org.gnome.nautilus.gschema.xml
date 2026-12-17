@@ -61,6 +61,12 @@
     <value value="2" nick="created"/>
   </enum>
 
+  <enum id="org.gnome.nautilus.SearchFilterTextType">
+    <value value="0" nick="filename"/>
+    <value value="1" nick="both"/>
+    <value value="2" nick="content"/>
+  </enum>
+
   <enum id="org.gnome.nautilus.CompressionFormat">
     <value value="0" nick="zip"/>
     <value value="1" nick="tar.xz"/>
@@ -178,10 +184,9 @@
       <summary>Whether to open the hovered folder after a timeout when drag and drop operation</summary>
       <description>If this is set to true, when performing a drag and drop operation the hovered folder will open automatically after a timeout.</description>
     </key>
-    <key type="b" name="fts-enabled">
-      <default>true</default>
-      <summary>Whether to have full text search enabled by default when opening a new window/tab</summary>
-      <description>If set to true, Files will also match the file contents besides the name. This toggles the default active state, which can still be overridden in the search popover</description>
+    <key name="search-filter-text-type" enum="org.gnome.nautilus.SearchFilterTextType">
+      <default>'filename'</default>
+      <summary>Text matching mode in search (filename, both, content)</summary>
     </key>
     <key name="date-time-format" enum="org.gnome.nautilus.DateTimeFormat">
       <default>'simple'</default>

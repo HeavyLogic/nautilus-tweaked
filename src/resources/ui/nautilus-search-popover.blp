@@ -285,14 +285,6 @@ template $NautilusSearchPopover: Popover {
             line-spacing: 6;
             natural-line-length: 340;
 
-            Button content_and_filename_button {
-              label: _("_Content & Filename");
-              tooltip-text: _("Search Inside Files");
-              use-underline: true;
-              sensitive: true;
-              clicked => $fts_option_clicked(template);
-            }
-
             Button filename_only_button {
               label: _("_Only Filename");
               tooltip-text: _("Don't Search Inside Files");
@@ -304,6 +296,14 @@ template $NautilusSearchPopover: Popover {
             Button content_only_button {
               label: _("Only Co_ntents");
               tooltip-text: _("Search Inside Files Only (No Folder / File Name Matches)");
+              use-underline: true;
+              sensitive: true;
+              clicked => $fts_option_clicked(template);
+            }
+
+            Button content_and_filename_button {
+              label: _("_Content & Filename");
+              tooltip-text: _("Search Inside Files");
               use-underline: true;
               sensitive: true;
               clicked => $fts_option_clicked(template);

@@ -63,3 +63,5 @@ void     nautilus_query_editor_toggle_current_folder_only (NautilusQueryEditor *
 gboolean nautilus_query_editor_get_current_folder_only    (NautilusQueryEditor *editor);
 void nautilus_query_editor_set_current_folder_only (NautilusQueryEditor *editor,
                                                     gboolean             current_folder_only);
+
+GtkWidget *nautilus_query_editor_get_text_widget (NautilusQueryEditor *editor);

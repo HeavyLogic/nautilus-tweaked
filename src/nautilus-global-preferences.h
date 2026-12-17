@@ -120,7 +120,7 @@ typedef enum
 #define NAUTILUS_PREFERENCES_SHOW_CREATE_LINK "show-create-link"
 
 /* Full Text Search enabled */
-#define NAUTILUS_PREFERENCES_FTS_ENABLED "fts-enabled"
+#define NAUTILUS_PREFERENCES_SEARCH_FILTER_TEXT_TYPE "search-filter-text-type"
 
 /* Gtk settings migration happened */
 #define NAUTILUS_PREFERENCES_MIGRATED_GTK_SETTINGS "migrated-gtk-settings"

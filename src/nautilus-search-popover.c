@@ -318,12 +318,14 @@ fts_option_clicked (NautilusSearchPopover *self,
 
     set_active_button (&self->active_fts_button, button);
 
-    gboolean fts_active = (button != self->filename_only_button);
-    g_settings_set_boolean (nautilus_preferences,
-                            NAUTILUS_PREFERENCES_FTS_ENABLED,
-                            fts_active);
+    NautilusSearchMatchMode mode = nautilus_search_popover_get_match_mode (self);
 
-    g_signal_emit_by_name (self, "fts-changed", fts_active);
+    /* Записываем выбор в родную базу GSettings */
+    g_settings_set_enum (nautilus_preferences,
+                         NAUTILUS_PREFERENCES_SEARCH_FILTER_TEXT_TYPE,
+                         mode);
+
+    g_signal_emit_by_name (self, "fts-changed", mode != NAUTILUS_SEARCH_MATCH_FILENAME_ONLY);
 }
 
 static void
@@ -752,15 +754,10 @@ nautilus_search_popover_init (NautilusSearchPopover *self)
     date_tag_set_data (self->year_button, g_date_time_add_years (today, -1));
     set_active_button (&self->active_date_button, NULL);
 
-    /* Other Filter Options */
-    if (g_settings_get_boolean (nautilus_preferences, NAUTILUS_PREFERENCES_FTS_ENABLED))
-    {
-        set_active_button (&self->active_fts_button, self->content_and_filename_button);
-    }
-    else
-    {
-        set_active_button (&self->active_fts_button, self->filename_only_button);
-    }
+    /* Читаем сохраненный enum из родного GSettings (по дефолту будет FILENAME_ONLY) */
+    NautilusSearchMatchMode mode = g_settings_get_enum (nautilus_preferences,
+                                                        NAUTILUS_PREFERENCES_SEARCH_FILTER_TEXT_TYPE);
+    nautilus_search_popover_set_match_mode (self, mode);
 }
 
 GtkWidget *

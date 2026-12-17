@@ -116,6 +116,7 @@ nautilus_query_class_init (NautilusQueryClass *class)
 static void
 nautilus_query_init (NautilusQuery *query)
 {
+    query->match_mode = NAUTILUS_SEARCH_MATCH_FILENAME_ONLY;
     query->mime_types = g_ptr_array_new ();
     query->show_hidden = TRUE;
     query->search_type = g_settings_get_enum (nautilus_preferences, "search-filter-time-type");
@@ -412,9 +413,17 @@ nautilus_query_update_search_content (NautilusQuery *self)
 {
     gboolean old_search_content = self->search_content;
 
+    /* Читаем наш системный enum из GSettings */
+    NautilusSearchMatchMode match_mode = g_settings_get_enum (
+        nautilus_preferences,
+        NAUTILUS_PREFERENCES_SEARCH_FILTER_TEXT_TYPE);
+
+    self->match_mode = match_mode;
+
+    /* Поиск по контенту активен, только если локация его поддерживает
+     * И режим НЕ равен "Только имя файла" */
     self->search_content = nautilus_query_can_search_content (self) &&
-                           g_settings_get_boolean (nautilus_preferences,
-                                                   NAUTILUS_PREFERENCES_FTS_ENABLED);
+                           (match_mode != NAUTILUS_SEARCH_MATCH_FILENAME_ONLY);
 
     return old_search_content != self->search_content;
 }
@@ -558,6 +567,7 @@ NautilusSearchMatchMode
 nautilus_query_get_match_mode (NautilusQuery *query)
 {
     g_return_val_if_fail (NAUTILUS_IS_QUERY (query), NAUTILUS_SEARCH_MATCH_FILENAME_ONLY);
+
     return query->match_mode;
 }
 
@@ -566,5 +576,8 @@ nautilus_query_set_match_mode (NautilusQuery          *query,
                                NautilusSearchMatchMode mode)
 {
     g_return_if_fail (NAUTILUS_IS_QUERY (query));
+
     query->match_mode = mode;
+    query->search_content = nautilus_query_can_search_content (query) &&
+                            (mode != NAUTILUS_SEARCH_MATCH_FILENAME_ONLY);
 }
