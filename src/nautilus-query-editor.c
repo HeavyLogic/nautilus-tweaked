@@ -606,19 +606,38 @@ entry_changed_cb (NautilusQueryEditor *editor)
     g_clear_handle_id (&editor->search_changed_idle_id, g_source_remove);
 
     if (editor->change_frozen)
+    {
         return;
+    }
 
     gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
         NAUTILUS_SEARCH_POPOVER (editor->popover));
 
     /*
-     * В РЕЖИМЕ БЫСТРОГО ФИЛЬТРА — запускаем поиск СРАЗУ на каждый символ!
-     * Это дешевая операция на пару миллисекунд.
+     * Если включен быстрый фильтр — запускаем обновление немедленно на каждую букву!
+     * Если инпут полностью очистили крестиком — тоже сбрасываем немедленно.
      */
     if (filter_mode || is_empty)
     {
         editor->search_changed_idle_id = g_idle_add_once ((GSourceOnceFunc) entry_changed_internal,
                                                           editor);
+    }
+    else
+    {
+        /*
+         * В РЕЖИМЕ ГЛУБОКОГО ПОИСКА:
+         * Мы синхронизируем текст в объекте query СРАЗУ (чтобы при переключении Ctrl+E
+         * текст не терялся), но НЕ вызываем nautilus_query_editor_changed(),
+         * то есть НЕ триггерим поиск по диску до нажатия Enter!
+         */
+        if (editor->query == NULL)
+        {
+            create_query (editor);
+        }
+        else
+        {
+            nautilus_query_set_text (editor->query, text);
+        }
     }
 }
 
@@ -689,11 +708,14 @@ static void
 search_popover_current_folder_only_changed_cb (NautilusQueryEditor *editor,
                                               gboolean             current_folder_only)
 {
+    const gchar *text = gtk_editable_get_text (GTK_EDITABLE (editor->text));
+
     if (editor->query == NULL)
     {
         create_query (editor);
     }
 
+    nautilus_query_set_text (editor->query, text);
     nautilus_query_set_current_folder_only (editor->query, current_folder_only);
 
     update_filter_button (editor);

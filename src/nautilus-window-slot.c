@@ -2546,6 +2546,38 @@ nautilus_window_slot_update_extra_location_widgets (NautilusWindowSlot *self)
                                        data);
 }
 
+static gboolean
+searching_to_search_visible_transform (GBinding     *binding,
+                                       const GValue *from_value,
+                                       GValue       *to_value,
+                                       gpointer      user_data)
+{
+    NautilusWindowSlot *self = NAUTILUS_WINDOW_SLOT (user_data);
+    gboolean is_searching = g_value_get_boolean (from_value);
+
+    if (is_searching)
+    {
+        g_value_set_boolean (to_value, TRUE);
+    }
+    else
+    {
+        /*
+         * Проверяем: был ли поиск уже открыт до этого момента?
+         */
+        gboolean was_search_visible = nautilus_window_slot_get_search_visible (self);
+        gboolean is_filter = nautilus_query_editor_get_current_folder_only (self->query_editor);
+
+        /*
+         * Удерживаем инпут открытым ТОЛЬКО если он УЖЕ БЫЛ открыт пользователем
+         * и мы просто переключились в режим фильтра.
+         * Если окно только открылось — поиск остается закрытым (FALSE)!
+         */
+        g_value_set_boolean (to_value, was_search_visible && is_filter);
+    }
+
+    return TRUE;
+}
+
 static void
 create_and_bind_new_content_view (NautilusWindowSlot *self,
                                   guint               view_id)
@@ -2562,9 +2594,12 @@ create_and_bind_new_content_view (NautilusWindowSlot *self,
 
     /* Note that this is not bidirectional and that we may also change
      * :search-visible alone, e.g. when clicking the search button. */
-    self->searching_binding = g_object_bind_property (self->content_view, "searching",
-                                                      self, "search-visible",
-                                                      G_BINDING_DEFAULT | G_BINDING_SYNC_CREATE);
+    self->searching_binding = g_object_bind_property_full (self->content_view, "searching",
+                                                           self, "search-visible",
+                                                           G_BINDING_DEFAULT | G_BINDING_SYNC_CREATE,
+                                                           searching_to_search_visible_transform,
+                                                           NULL,
+                                                           self, NULL);
     self->selection_binding = g_object_bind_property (self->content_view, "selection",
                                                       self, "selection",
                                                       G_BINDING_DEFAULT | G_BINDING_SYNC_CREATE);
