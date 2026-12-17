@@ -51,6 +51,7 @@ struct _NautilusQueryEditor
     GtkWidget *search_info_button;
     GtkWidget *status_page;
     GtkWidget *search_settings_button;
+    gboolean search_is_dirty;
 
     GCancellable *cancellable;
 
@@ -553,22 +554,45 @@ create_query (NautilusQueryEditor *editor)
 }
 
 static void
+trigger_deep_search (NautilusQueryEditor *self)
+{
+    /* Если затвор не взведён — поиск с этими параметрами уже идёт или выполнен */
+    if (!self->search_is_dirty)
+    {
+        return;
+    }
+
+    /* Спускаем затвор */
+    self->search_is_dirty = FALSE;
+
+    const gchar *text = gtk_editable_get_text (GTK_EDITABLE (self->text));
+
+    if (self->query == NULL)
+    {
+        create_query (self);
+    }
+    else
+    {
+        nautilus_query_set_text (self->query, text);
+    }
+
+    nautilus_query_editor_changed (self);
+}
+
+static void
 entry_activate_cb (NautilusQueryEditor *editor)
 {
     gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
         NAUTILUS_SEARCH_POPOVER (editor->popover));
 
-    /*
-     * В РЕЖИМЕ ГЛУБОКОГО ПОИСКА — нажатие Enter запускает поиск,
-     * но НЕ пробрасывает сигнал ACTIVATED (который открывал бы выбранную папку)!
-     */
     if (!filter_mode)
     {
-        entry_changed_internal (editor);
+        /* ГЛУБОКИЙ ПОИСК: запускаем через шлюз с защитой от повторов */
+        trigger_deep_search (editor);
     }
     else
     {
-        /* В режиме фильтра Enter открывает первый отфильтрованный результат */
+        /* В режиме быстрого фильтра Enter открывает первый отфильтрованный файл */
         g_signal_emit (editor, signals[ACTIVATED], 0);
     }
 }
@@ -600,6 +624,9 @@ entry_changed_cb (NautilusQueryEditor *editor)
 {
     const gchar *text = gtk_editable_get_text (GTK_EDITABLE (editor->text));
 
+    /* Любое изменение текста взводит затвор */
+    editor->search_is_dirty = TRUE;
+
     gboolean is_empty = (text == NULL || *text == '\0');
     gtk_widget_set_child_visible (editor->clear_icon, !is_empty);
 
@@ -613,10 +640,6 @@ entry_changed_cb (NautilusQueryEditor *editor)
     gboolean filter_mode = nautilus_search_popover_get_current_folder_only (
         NAUTILUS_SEARCH_POPOVER (editor->popover));
 
-    /*
-     * Если включен быстрый фильтр — запускаем обновление немедленно на каждую букву!
-     * Если инпут полностью очистили крестиком — тоже сбрасываем немедленно.
-     */
     if (filter_mode || is_empty)
     {
         editor->search_changed_idle_id = g_idle_add_once ((GSourceOnceFunc) entry_changed_internal,
@@ -624,12 +647,6 @@ entry_changed_cb (NautilusQueryEditor *editor)
     }
     else
     {
-        /*
-         * В РЕЖИМЕ ГЛУБОКОГО ПОИСКА:
-         * Мы синхронизируем текст в объекте query СРАЗУ (чтобы при переключении Ctrl+E
-         * текст не терялся), но НЕ вызываем nautilus_query_editor_changed(),
-         * то есть НЕ триггерим поиск по диску до нажатия Enter!
-         */
         if (editor->query == NULL)
         {
             create_query (editor);
@@ -701,7 +718,10 @@ search_popover_fts_changed_cb (NautilusQueryEditor *editor,
 
     nautilus_query_update_search_content (editor->query);
     update_filter_button (editor);
-    nautilus_query_editor_changed (editor);
+
+    /* Параметры изменились — взводим затвор и запускаем */
+    editor->search_is_dirty = TRUE;
+    trigger_deep_search (editor);
 }
 
 static void
@@ -720,7 +740,18 @@ search_popover_current_folder_only_changed_cb (NautilusQueryEditor *editor,
 
     update_filter_button (editor);
     update_placeholder_text (editor);
-    nautilus_query_editor_changed (editor);
+
+    if (current_folder_only)
+    {
+        /* В режиме фильтра сразу применяем in-memory фильтр */
+        nautilus_query_editor_changed (editor);
+    }
+    else
+    {
+        /* При переходе в глубокий поиск — взводим затвор и запускаем */
+        editor->search_is_dirty = TRUE;
+        trigger_deep_search (editor);
+    }
 }
 
 static void
