@@ -200,3 +200,9 @@ msgstr "Открыть эту папку в выбранном терминал�
 
 msgid "Open current directory in your preferred terminal"
 msgstr "Открыть текущую папку в выбранном терминале"
+
+msgid "Copy (rsync)"
+msgstr "Копировать (rsync)"
+
+msgid "Paste (rsync)..."
+msgstr "Вставить (rsync)..."

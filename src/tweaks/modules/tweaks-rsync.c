@@ -1,10 +1,13 @@
+#define G_LOG_DOMAIN "tweaks-rsync"
+
+#include <config.h>
+#include <glib/gi18n.h>
+
 #include "tweaks-rsync.h"
 #include "../utils/tweaks-remote.h"
 #include "../utils/tweaks-log.h"
 #include "nautilus-progress-info.h"
 
-#define GETTEXT_PACKAGE "nautilus-tweaked"
-#include <glib/gi18n-lib.h>
 #include <nautilus-extension.h>
 #include <gmodule.h>
 
@@ -487,7 +490,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_widget_set_margin_top (btn_box, 8);
 
     GtkWidget *btn_cancel = gtk_button_new_with_label (_("Cancel"));
-    GtkWidget *btn_paste  = gtk_button_new_with_label (_("Paste"));
+    GtkWidget *btn_paste  = gtk_button_new_with_label (_("_Paste"));
     gtk_widget_add_css_class (btn_paste, "suggested-action");
 
     g_signal_connect_swapped (btn_cancel, "clicked", G_CALLBACK (gtk_window_destroy), w->dialog);
