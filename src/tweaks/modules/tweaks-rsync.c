@@ -2,10 +2,12 @@
 #include "../utils/tweaks-remote.h"
 #include "../utils/tweaks-log.h"
 #include "nautilus-progress-info.h"
+#include "nautilus-progress-info-manager.h"
 
 #define GETTEXT_PACKAGE "nautilus-tweaked"
 #include <glib/gi18n-lib.h>
 #include <nautilus-extension.h>
+#include <gmodule.h>
 
 #include <sys/stat.h>
 #include <pwd.h>
@@ -20,8 +22,8 @@
 /* -------------------------------------------------------------------------- */
 
 typedef struct {
-    GList           *paths;       /* GList of gchar* */
-    gchar           *remote_host; /* NULL if local, or SSH Host alias */
+    GList           *paths;
+    gchar           *remote_host;
     TweaksMountInfo *mount_info;
 } RsyncClipboard;
 
@@ -109,27 +111,6 @@ tweaks_rsync_can_paste_to_location (GFile *target_location)
 }
 
 /* -------------------------------------------------------------------------- */
-/* Progress & Execution Engine                                                */
-/* -------------------------------------------------------------------------- */
-
-typedef struct {
-    GSubprocess          *proc;
-    NautilusProgressInfo *progress;
-    GCancellable         *cancellable;
-    GDataInputStream     *data_stream;
-} RsyncJob;
-
-static void
-on_sync_cancelled (GCancellable *cancellable, gpointer user_data)
-{
-    GSubprocess *proc = G_SUBPROCESS (user_data);
-    log_debug ("[RSYNC CANCEL] Cancel requested by user, sending SIGINT");
-    g_subprocess_send_signal (proc, SIGINT);
-}
-
-static void read_rsync_stdout_line (RsyncJob *job);
-
-/* -------------------------------------------------------------------------- */
 /* Progress Parsing & Execution Engine                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -162,7 +143,7 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
 
     if (line)
     {
-        /* Пример строки rsync:
+        /* rsync --info=progress2 format:
          *   418.383.002B  42%  112.45MB/s    0:00:04 (xfr#142, to-chk=231/1500) */
         char *pct_ptr = strchr (line, '%');
         if (pct_ptr && pct_ptr > line)
@@ -228,6 +209,24 @@ read_rsync_stdout (RsyncJob *job)
         job
     );
 }
+
+/* -------------------------------------------------------------------------- */
+/* Dialog & Options                                                           */
+/* -------------------------------------------------------------------------- */
+
+typedef struct {
+    GtkWidget *dialog;
+    GFile     *dest_loc;
+    gchar     *dest_path;
+    gchar     *dest_host;
+
+    GtkWidget *chk_inherit_perms;
+    GtkWidget *chk_update;
+    GtkWidget *chk_ignore_existing;
+    GtkWidget *chk_delete;
+    GtkWidget *chk_partial;
+    GtkWidget *chk_compress;
+} RsyncDialogWidgets;
 
 static void
 execute_rsync_transfer (RsyncDialogWidgets *w)
@@ -347,7 +346,7 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     nautilus_progress_info_set_destination (job->progress, w->dest_loc);
     nautilus_progress_info_set_status (job->progress, _("Copying files with rsync"), _("Syncing"));
 
-    /* БАЗОВЫЙ СВИТЧ (ШАГ 1): Сразу выставляем 0% */
+    /* Базовый свитч: стартуем сразу на 0% */
     nautilus_progress_info_set_progress (job->progress, 0.0, 1.0);
     nautilus_progress_info_set_details (job->progress, _("Preparing..."));
     nautilus_progress_info_start (job->progress);
@@ -361,23 +360,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     read_rsync_stdout (job);
 }
-/* -------------------------------------------------------------------------- */
-/* Dialog & Options                                                           */
-/* -------------------------------------------------------------------------- */
-
-typedef struct {
-    GtkWidget *dialog;
-    GFile     *dest_loc;
-    gchar     *dest_path;
-    gchar     *dest_host;
-
-    GtkWidget *chk_inherit_perms;
-    GtkWidget *chk_update;
-    GtkWidget *chk_ignore_existing;
-    GtkWidget *chk_delete;
-    GtkWidget *chk_partial;
-    GtkWidget *chk_compress;
-} RsyncDialogWidgets;
 
 static void
 on_paste_confirm_clicked (GtkButton *btn, gpointer user_data)
