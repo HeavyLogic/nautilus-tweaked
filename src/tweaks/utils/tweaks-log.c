@@ -56,4 +56,7 @@ log_debug (const gchar *format, ...)
     fprintf (fp, "[%s] %s\n", time_str, msg);
     fflush (fp);
     fclose (fp);
+
+    /* Дублируем в консоль терминала */
+    g_print ("[%s] %s\n", time_str, msg);
 }

@@ -7133,3 +7133,39 @@ msgstr "Закрыть"
 # Nautilus Tweaked:
 msgid "Current Folder Only"
 msgstr "Только в текущей папке"
+
+msgid "Copying files with rsync"
+msgstr "Копирование файлов через rsync"
+
+msgid "Syncing"
+msgstr "Синхронизация"
+
+msgid "Preparing..."
+msgstr "Подготовка..."
+
+msgid "Paste (rsync)"
+msgstr "Вставить (rsync)"
+
+msgid "From: %s%s%s"
+msgstr "Откуда: %s%s%s"
+
+msgid "To:   %s%s%s"
+msgstr "Куда:  %s%s%s"
+
+msgid "Inherit target folder permissions"
+msgstr "Наследовать права целевой папки"
+
+msgid "Overwrite only if source is newer (-u)"
+msgstr "Перезаписывать только если исходный файл новее (-u)"
+
+msgid "Skip already existing files (--ignore-existing)"
+msgstr "Пропускать уже существующие файлы (--ignore-existing)"
+
+msgid "Mirror target (delete files removed from source)"
+msgstr "Зеркалировать (удалять файлы, которых нет в источнике)"
+
+msgid "Resume partially transferred files (--partial)"
+msgstr "Докачивать частично переданные файлы (--partial)"
+
+msgid "Compress data during network transfer (-z)"
+msgstr "Сжимать данные при сетевой передаче (-z)"

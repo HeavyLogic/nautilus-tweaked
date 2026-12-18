@@ -2,7 +2,6 @@
 #include "../utils/tweaks-remote.h"
 #include "../utils/tweaks-log.h"
 #include "nautilus-progress-info.h"
-#include "nautilus-progress-info-manager.h"
 
 #define GETTEXT_PACKAGE "nautilus-tweaked"
 #include <glib/gi18n-lib.h>
@@ -86,7 +85,6 @@ tweaks_rsync_can_paste_to_location (GFile *target_location)
     TweaksMountInfo *dest_mount = tweaks_mount_info_get_for_location (target_location);
     const gchar *dest_host = (dest_mount->mode == TWEAKS_FS_SSHFS) ? dest_mount->ssh_host : NULL;
 
-    /* Если хосты источника и приемника совпадают */
     if (g_strcmp0 (g_clipboard.remote_host, dest_host) == 0)
     {
         gchar *res_dest = tweaks_remote_resolve_location_path (target_location);
@@ -97,7 +95,6 @@ tweaks_rsync_can_paste_to_location (GFile *target_location)
             const gchar *first_src = (const gchar *) g_clipboard.paths->data;
             g_autofree gchar *src_parent = g_path_get_dirname (first_src);
 
-            /* Запрещаем вставку в ту же самую родительскую папку */
             if (g_strcmp0 (src_parent, dest_path) == 0)
             {
                 tweaks_mount_info_free (dest_mount);
@@ -120,6 +117,8 @@ typedef struct {
     GCancellable         *cancellable;
     GDataInputStream     *data_stream;
     int                   last_pct;
+    gint64                start_time;
+    gint64                last_ui_update_time; /* Троттлинг: замер времени */
 } RsyncJob;
 
 static void
@@ -143,23 +142,21 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
 
     if (line)
     {
-        /* rsync --info=progress2 format:
-         *   418.383.002B  42%  112.45MB/s    0:00:04 (xfr#142, to-chk=231/1500) */
-        char *pct_ptr = strchr (line, '%');
-        if (pct_ptr && pct_ptr > line)
+        gchar *trimmed = g_strstrip (line);
+        gint64 now = g_get_monotonic_time ();
+
+        /* ТРОТТЛИНГ: не чаще чем раз в 150 мс */
+        if (strlen (trimmed) > 0 && (now - job->last_ui_update_time >= 150 * 1000))
         {
-            char *num_start = pct_ptr - 1;
-            while (num_start > line && g_ascii_isdigit (*(num_start - 1)))
-                num_start--;
-
-            int pct = atoi (num_start);
-            if (pct >= 0 && pct <= 100 && pct != job->last_pct)
+            char *pct_ptr = strchr (trimmed, '%');
+            if (pct_ptr && pct_ptr > trimmed)
             {
-                job->last_pct = pct;
-                /* Выставляем РЕАЛЬНЫЙ процент в круговой индикатор и progress bar */
-                nautilus_progress_info_set_progress (job->progress, (double) pct / 100.0, 1.0);
+                char *num_start = pct_ptr - 1;
+                while (num_start > trimmed && g_ascii_isdigit (*(num_start - 1)))
+                    num_start--;
 
-                /* Извлекаем скорость и время (например: "112.45MB/s  0:00:04") */
+                int pct = atoi (num_start);
+
                 char *speed_start = pct_ptr + 1;
                 while (*speed_start == ' ') speed_start++;
 
@@ -168,8 +165,44 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
                     *bracket = '\0';
 
                 gchar *details = g_strstrip (speed_start);
-                if (strlen (details) > 0)
-                    nautilus_progress_info_set_details (job->progress, details);
+
+                /* Извлекаем оставшееся время (например, "0:00:04" или "01:23") */
+                char *colon = strchr (details, ':');
+                if (colon && colon > details)
+                {
+                    char *time_start = colon - 1;
+                    while (time_start > details && g_ascii_isdigit (*(time_start - 1)))
+                        time_start--;
+
+                    int h = 0, m = 0, s = 0;
+                    int num_parsed = sscanf (time_start, "%d:%d:%d", &h, &m, &s);
+                    double remaining_sec = 0.0;
+
+                    if (num_parsed == 3)
+                        remaining_sec = (double)(h * 3600 + m * 60 + s);
+                    else if (num_parsed == 2)
+                        remaining_sec = (double)(h * 60 + m);
+
+                    if (num_parsed >= 2)
+                        nautilus_progress_info_set_remaining_time (job->progress, remaining_sec);
+                }
+
+                if (pct >= 0 && pct <= 100)
+                {
+                    /* ФИЛЬТР МОНОТОННОСТИ: процент никогда не пятится назад */
+                    if (pct > job->last_pct)
+                    {
+                        job->last_pct = pct;
+                        nautilus_progress_info_set_progress (job->progress, (double) pct / 100.0, 1.0);
+                    }
+
+                    /* Детали со скоростью обновляем всегда */
+                    job->last_ui_update_time = now;
+                    if (strlen (details) > 0)
+                        nautilus_progress_info_set_details (job->progress, details);
+
+                    log_debug ("[RSYNC] %d%% %s", job->last_pct, details);
+                }
             }
         }
 
@@ -178,18 +211,15 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
     }
     else
     {
-        /* Процесс завершился (EOF) */
         g_subprocess_wait (job->proc, NULL, NULL);
 
         gint exit_code = g_subprocess_get_exit_status (job->proc);
-        log_debug ("[RSYNC FINISH] Exit code: %d", exit_code);
+        gint64 elapsed = (g_get_monotonic_time () - job->start_time) / G_USEC_PER_SEC;
 
-        /* Фиксируем 100% перед закрытием */
+        log_debug ("[RSYNC FINISH] Exit code: %d, elapsed: %ld s", exit_code, (long) elapsed);
+
         nautilus_progress_info_set_progress (job->progress, 1.0, 1.0);
         nautilus_progress_info_finish (job->progress);
-
-        NautilusProgressInfoManager *mgr = nautilus_progress_info_manager_dup_singleton ();
-        nautilus_progress_info_manager_remove_finished_or_cancelled_infos (mgr);
 
         g_object_unref (job->data_stream);
         g_object_unref (job->progress);
@@ -246,9 +276,11 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     else
         g_ptr_array_add (args, g_strdup ("-a"));
 
-    /* КЛЮЧЕВОЙ МОМЕНТ: отключаем буферизацию rsync, чтобы данные шли мгновенно */
     g_ptr_array_add (args, g_strdup ("--outbuf=N"));
     g_ptr_array_add (args, g_strdup ("--info=progress2"));
+
+    /* TEST: ограничение скорости */
+    /*g_ptr_array_add (args, g_strdup ("--bwlimit=50M"));*/
 
     if (update)
         g_ptr_array_add (args, g_strdup ("-u"));
@@ -261,7 +293,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     if (compress)
         g_ptr_array_add (args, g_strdup ("-z"));
 
-    /* Предварительный stat целевой папки */
     if (inherit_perms)
     {
         mode_t target_mode = 0755;
@@ -305,7 +336,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup_printf ("--chown=%s:%s", target_user, target_group));
     }
 
-    /* Источники */
     for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
     {
         const gchar *src_path = (const gchar *) l->data;
@@ -315,7 +345,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup (src_path));
     }
 
-    /* Приемник */
     if (w->dest_host)
         g_ptr_array_add (args, g_strdup_printf ("%s:%s/", w->dest_host, w->dest_path));
     else
@@ -323,7 +352,10 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     g_ptr_array_add (args, NULL);
 
-    /* Запуск GSubprocess с открытым пайпом на stdout */
+    /* Логируем полную команду перед запуском */
+    g_autofree gchar *full_cmd = g_strjoinv (" ", (gchar **) args->pdata);
+    log_debug ("[RSYNC EXEC] %s", full_cmd);
+
     g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
     );
@@ -340,20 +372,19 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     RsyncJob *job = g_new0 (RsyncJob, 1);
     job->proc = proc;
     job->last_pct = -1;
+    job->start_time = g_get_monotonic_time ();
     job->progress = nautilus_progress_info_new ();
     job->cancellable = nautilus_progress_info_get_cancellable (job->progress);
 
     nautilus_progress_info_set_destination (job->progress, w->dest_loc);
     nautilus_progress_info_set_status (job->progress, _("Copying files with rsync"), _("Syncing"));
 
-    /* Базовый свитч: стартуем сразу на 0% */
     nautilus_progress_info_set_progress (job->progress, 0.0, 1.0);
     nautilus_progress_info_set_details (job->progress, _("Preparing..."));
     nautilus_progress_info_start (job->progress);
 
     g_cancellable_connect (job->cancellable, G_CALLBACK (on_sync_cancelled), job->proc, NULL);
 
-    /* Запускаем чтение unbuffered потока с поддержкой \r */
     GInputStream *raw_in = g_subprocess_get_stdout_pipe (proc);
     job->data_stream = g_data_input_stream_new (raw_in);
     g_data_input_stream_set_newline_type (job->data_stream, G_DATA_STREAM_NEWLINE_TYPE_ANY);
