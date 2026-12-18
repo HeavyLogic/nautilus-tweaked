@@ -13,6 +13,7 @@ Combines deep core engine patches (ripgrep search, rsync copying, session restor
 
 - **Broken default search:** Upstream Nautilus relies either on a heavy, delayed background indexer (Tracker / LocalSearch) that completely ignores hidden directories and dotfiles, or a slow single-threaded filesystem crawler.
 - **Painful remote transfers & broken permissions:** Standard GVfs file transfers over SFTP/SSHFS are slow on high-latency links and completely ignore server-side permission conventions, breaking web server file ownership and SGID bits (`www-data`, `2770`, `0660`) upon upload
+- **No typeahead search:** Upstream Nautilus has no incremental type-to-filter in the current view. Searching always opens a separate search mode.
 - **Lost tabs:** Native Nautilus has no session restoration; closing a window loses your opened workspaces and server tabs.
 - **Arbitrary limits:** In upstream Nautilus, you cannot star files or directories outside your `$HOME`.
 - **Sluggish extensions:** Python-based extensions add perceptible UI lag, while standard Nautilus scripts cannot conditionally show/hide actions based on selection or protocol.
@@ -20,15 +21,17 @@ Combines deep core engine patches (ripgrep search, rsync copying, session restor
 
 ## Core Engine Patches
 
-1. **Instant `ripgrep` Search Engine:**
+1. **In-place filter (Ctrl+E):**
+    Type-to-filter the current folder view without leaving it (similar to FilePilot / Superfile). Activated with Ctrl+E.
+2. **Instant `ripgrep` Search Engine:**
    - **Local search:** Completely bypasses Tracker and slow directory crawlers. Uses `ripgrep` directly for both file name globbing (`rg --files`) and full-text content search (`rg -l -F`).
    - **Full hidden folder support:** Searches inside dotfolders (`.config`, `.local`, hidden repos) without choking.
    - **Blacklist protection:** Uses configurable glob blacklists (`blacklist[]`) to skip infinite loops and cache directories (`.snapshots`, `node_modules`, `.cache`, `.venv`, etc.).
    - **Remote SFTP search:** When browsing `sftp://`, search requests are transparently executed on the remote server via SSH using the server's `ripgrep`. Returns results in milliseconds without pulling gigabytes over the network.
-2. **Tab Session Restore:**
+3. **Tab Session Restore:**
    - Automatically saves all open tabs and restores them in exact sequential order upon restart or cold boot.
    - Redirects folder launches from external tools (terminals, IDEs) into tabs of existing windows instead of spawning duplicate windows.
-3. **Star Anything:**
+4. **Star Anything:**
    - Removes the upstream `$HOME` restriction. Star folders and files on root partitions, secondary NVMe drives, and external mounts.
 
 
