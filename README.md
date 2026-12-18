@@ -1,7 +1,7 @@
 # Nautilus Tweaked
 
 A tailored fork of GNOME Files (Nautilus) built for developers, system administrators, and power users.  
-Combines deep core engine patches (ripgrep search, session restore, uncapped starring) with built-in native C extensions for server management and remote workflows.
+Combines deep core engine patches (ripgrep search, rsync copying, session restore, uncapped starring) with built-in native C extensions for server management and remote workflows.
 
 > Note: This fork is under heavy development. Some things may be broken. See the TODO list below.
 
