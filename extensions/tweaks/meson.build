@@ -81,6 +81,22 @@ shared_module(
   install_dir: extensiondir,
 )
 
+# 4. Rsync (Menu frontend)
+shared_module(
+  'nautilus-tweaked-rsync',
+  files('tweaks-actions-rsync.c'),
+  include_directories: utils_inc,
+  dependencies: [
+    glib,
+    gio,
+    gtk,
+    nautilus_extension,
+    tweaks_common_dep,
+  ],
+  install: true,
+  install_dir: extensiondir,
+)
+
 if fs.is_dir('po')
   subdir('po')
 endif

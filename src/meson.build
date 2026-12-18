@@ -354,8 +354,12 @@ libnautilus_dep = declare_dependency(
 
 nautilus = executable(
   'nautilus',
-  'nautilus-main.c',
+  [
+    'nautilus-main.c',
+    'tweaks/modules/tweaks-rsync.c',
+  ],
   dependencies: libnautilus_dep,
+  export_dynamic: true,
   install: true
 )
 
