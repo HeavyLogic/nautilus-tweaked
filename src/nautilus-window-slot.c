@@ -1595,6 +1595,18 @@ nautilus_window_slot_set_location (NautilusWindowSlot *self,
         return;
     }
 
+    /*
+     * НАВИГАЦИЯ: Если пользователь ушел в ДРУГУЮ папку
+     * (кликнул по папке, Mouse4/Mouse5, сайдбар):
+     * Закрываем строку поиска и сбрасываем фильтр!
+     */
+    if (self->location != NULL && location != NULL &&
+        !g_file_has_uri_scheme (location, "search") &&
+        !g_file_has_uri_scheme (self->location, "search"))
+    {
+        nautilus_window_slot_set_search_visible (self, FALSE);
+    }
+
     g_set_object (&self->location, location);
 
     nautilus_window_slot_update_title (self);
@@ -2561,18 +2573,18 @@ searching_to_search_visible_transform (GBinding     *binding,
     }
     else
     {
-        /*
-         * Проверяем: был ли поиск уже открыт до этого момента?
-         */
         gboolean was_search_visible = nautilus_window_slot_get_search_visible (self);
         gboolean is_filter = nautilus_query_editor_get_current_folder_only (self->query_editor);
 
-        /*
-         * Удерживаем инпут открытым ТОЛЬКО если он УЖЕ БЫЛ открыт пользователем
-         * и мы просто переключились в режим фильтра.
-         * Если окно только открылось — поиск остается закрытым (FALSE)!
-         */
-        g_value_set_boolean (to_value, was_search_visible && is_filter);
+        GFile *view_loc = (self->content_view != NULL) ? nautilus_files_view_get_location (self->content_view) : NULL;
+        GFile *slot_loc = self->location;
+
+        /* Мы в той же самой папке (переключение Ctrl+E)? */
+        gboolean same_folder = (view_loc != NULL && slot_loc != NULL &&
+                                (g_file_equal (view_loc, slot_loc) || g_file_has_uri_scheme (slot_loc, "search")));
+
+        /* Удерживаем инпут открытым ТОЛЬКО если это переключение Ctrl+E в ТОЙ ЖЕ папке */
+        g_value_set_boolean (to_value, was_search_visible && is_filter && same_folder);
     }
 
     return TRUE;
