@@ -12,6 +12,7 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 ## Why this fork exists
 
 - **Broken default search:** Upstream Nautilus relies either on a heavy, delayed background indexer (Tracker / LocalSearch) that completely ignores hidden directories and dotfiles, or a slow single-threaded filesystem crawler.
+- **Painful remote transfers & broken permissions:** Standard GVfs file transfers over SFTP/SSHFS are slow on high-latency links and completely ignore server-side permission conventions, breaking web server file ownership and SGID bits (`www-data`, `2770`, `0660`) upon upload
 - **Lost tabs:** Native Nautilus has no session restoration; closing a window loses your opened workspaces and server tabs.
 - **Arbitrary limits:** In upstream Nautilus, you cannot star files or directories outside your `$HOME`.
 - **Sluggish extensions:** Python-based extensions add perceptible UI lag, while standard Nautilus scripts cannot conditionally show/hide actions based on selection or protocol.
@@ -44,6 +45,11 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 7. **Open in Terminal:** Launches your preferred terminal (`ghostty`, `ptyxis`, `kgx`, etc.). When executed on an SSH/SFTP server, automatically opens an interactive SSH shell inside that remote directory.
 8. **Open in IDE:** Opens any folder as a project in your preferred editor (`code`, `zed`, `pycharm`, `subl`).
 9. **Manage Permissions (chmod / chown):** Works seamlessly on local files and remote SSH/SFTP servers. Full real-time sync between checkboxes, octal (`0755`), and symbolic (`rwxr-xr-x`) notation. Supports recursive applying with a separate `+X` for directories.
+10. **rsync Copy & Paste:**
+    - Transfers files between local paths, `sftp://` locations, and SSHFS mounts using rsync over SSH (bypassing FUSE).
+    - On paste, optionally inherits destination directory ownership and permissions (`--chmod` / `--chown`), stripping execute bits from files.
+    - Dialog options: `--delete`, `--ignore-existing`, `-u`, `--partial`, `-z`.
+    - Progress shown in sidebar (percentage, speed, ETA).
 
 
 ## TODO:
@@ -57,7 +63,6 @@ Combines deep core engine patches (ripgrep search, session restore, uncapped sta
 - Increase and decrease permissions
 - Nautilus does not detect (or distinguish) symlinks on a remote server via `admin://`
 - Extract archives as a proper remote operation
-- rsync -rpvt user@old_server_address:/path/ /path_on_new_server --ignore-existing
 - mysqldump -u db --password="db" db --no-tablespaces --single-transaction --quick > "/var/www/html/.sql"
 - mysql -u db --password="db" db < "/var/www/html/.sql"
 - Access Control List (ACL)
@@ -120,5 +125,5 @@ sudo meson install -C build
 ## Dependencies
 
 - **ripgrep (`rg`), `fd`**: Required for the fast search engine.
-- **Runtime:** `glib2`, `gtk4`, `libadwaita`, `gvfs`, `gvfs-sftp`, `gvfs-ftp`.
+- **Runtime:** `glib2`, `gtk4`, `libadwaita`, `gvfs`, `gvfs-sftp`, `gvfs-ftp`, `rsync`.
 - **`sshfs`, `rclone`, `fuse3`**: optional for `sshfs` mount mode.
