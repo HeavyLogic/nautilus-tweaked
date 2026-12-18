@@ -23,8 +23,8 @@ Combines deep core engine patches (ripgrep search, rsync copying, session restor
 
 1. **In-place filter (Ctrl+E):**
     Type-to-filter the current folder view without leaving it (similar to FilePilot / Superfile). Activated with Ctrl+E.
-2. **Instant `ripgrep` Search Engine:**
-   - **Local search:** Completely bypasses Tracker and slow directory crawlers. Uses `ripgrep` directly for both file name globbing (`rg --files`) and full-text content search (`rg -l -F`).
+2. **Instant `ripgrep` & `fd` Search:**
+   - **Local search:** Completely bypasses Tracker and slow directory crawlers. Uses `ripgrep` directly for both file name globbing (`rg --files`) and full-text content search (`rg -l -F`). Uses `fd` to search folders.
    - **Full hidden folder support:** Searches inside dotfolders (`.config`, `.local`, hidden repos) without choking.
    - **Blacklist protection:** Uses configurable glob blacklists (`blacklist[]`) to skip infinite loops and cache directories (`.snapshots`, `node_modules`, `.cache`, `.venv`, etc.).
    - **Remote SFTP search:** When browsing `sftp://`, search requests are transparently executed on the remote server via SSH using the server's `ripgrep`. Returns results in milliseconds without pulling gigabytes over the network.
@@ -37,18 +37,18 @@ Combines deep core engine patches (ripgrep search, rsync copying, session restor
 
 ## Built-in Extension Features
 
-4. **Copy Path:** Automatically replaces `$HOME` with `~/` (configurable), resolves symlinks to real targets, and translates mounted server paths into their actual remote paths (respects `# RemotePath:` in `~/.ssh/config` and `remote_path` in `rclone.conf`).
-5. **Open / Edit as Root:**
+5. **Copy Path:** Automatically replaces `$HOME` with `~/` (configurable), resolves symlinks to real targets, and translates mounted server paths into their actual remote paths (respects `# RemotePath:` in `~/.ssh/config` and `remote_path` in `rclone.conf`).
+6. **Open / Edit as Root:**
    - Open folders with elevated privileges via GNOME's native `admin://` backend (automatically hidden on remote mounts).
    - Edit files as root using customizable TUI editor commands (`root_editor_cmd`, e.g. `ghostty -e sudo micro %f`) or GUI editors (`admin://`).
-6. **Mount & Open Servers (SFTP & FTP):**
+7. **Mount & Open Servers (SFTP & FTP):**
    - **GVfs mode (default):** Connects to servers directly as native tabs in Nautilus (`sftp://` and `ftp://`) from the background menu. Remotes unmount cleanly via sidebar eject buttons.
    - **SSHFS / Rclone mode:** Mounts servers directly into local directories (defaults to `/mnt/Remote`).
    - Reads SFTP hosts from `~/.ssh/config` and FTP hosts from `~/.config/rclone/rclone.conf`.
-7. **Open in Terminal:** Launches your preferred terminal (`ghostty`, `ptyxis`, `kgx`, etc.). When executed on an SSH/SFTP server, automatically opens an interactive SSH shell inside that remote directory.
-8. **Open in IDE:** Opens any folder as a project in your preferred editor (`code`, `zed`, `pycharm`, `subl`).
-9. **Manage Permissions (chmod / chown):** Works seamlessly on local files and remote SSH/SFTP servers. Full real-time sync between checkboxes, octal (`0755`), and symbolic (`rwxr-xr-x`) notation. Supports recursive applying with a separate `+X` for directories.
-10. **rsync Copy & Paste:**
+8. **Open in Terminal:** Launches your preferred terminal (`ghostty`, `ptyxis`, `kgx`, etc.). When executed on an SSH/SFTP server, automatically opens an interactive SSH shell inside that remote directory.
+9. **Open in IDE:** Opens any folder as a project in your preferred editor (`code`, `zed`, `pycharm`, `subl`).
+10. **Manage Permissions (chmod / chown):** Works seamlessly on local files and remote SSH/SFTP servers. Full real-time sync between checkboxes, octal (`0755`), and symbolic (`rwxr-xr-x`) notation. Supports recursive applying with a separate `+X` for directories.
+11. **rsync Copy & Paste:**
     - Transfers files between local paths, `sftp://` locations, and SSHFS mounts using rsync over SSH (bypassing FUSE).
     - On paste, optionally inherits destination directory ownership and permissions (`--chmod` / `--chown`), stripping execute bits from files.
     - Dialog options: `--delete`, `--ignore-existing`, `-u`, `--partial`, `-z`.
