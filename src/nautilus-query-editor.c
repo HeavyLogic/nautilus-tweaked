@@ -1065,3 +1065,12 @@ nautilus_query_editor_set_current_folder_only (NautilusQueryEditor *editor,
     nautilus_search_popover_set_current_folder_only (
         NAUTILUS_SEARCH_POPOVER (editor->popover), current_folder_only);
 }
+
+gboolean
+nautilus_query_editor_is_empty (NautilusQueryEditor *editor)
+{
+    g_return_val_if_fail (NAUTILUS_IS_QUERY_EDITOR (editor), TRUE);
+
+    const gchar *text = gtk_editable_get_text (GTK_EDITABLE (editor->text));
+    return (text == NULL || *text == '\0');
+}

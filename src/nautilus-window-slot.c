@@ -2139,6 +2139,36 @@ free_location_change (NautilusWindowSlot *self)
     }
 }
 
+
+static gboolean
+nautilus_window_slot_get_filter_active (NautilusWindowSlot *self)
+{
+    /* 1. Инпут должен быть открыт */
+    if (!nautilus_window_slot_get_search_visible (self))
+    {
+        return FALSE;
+    }
+
+    if (self->query_editor == NULL)
+    {
+        return FALSE;
+    }
+
+    /* 2. Свитч должен стоять в режиме быстрого фильтра */
+    if (!nautilus_query_editor_get_current_folder_only (self->query_editor))
+    {
+        return FALSE;
+    }
+
+    /* 3. В инпуте должен быть введён текст */
+    if (nautilus_query_editor_is_empty (self->query_editor))
+    {
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 void
 nautilus_window_slot_navigate (NautilusWindowSlot *self,
                                int                 distance)
@@ -2146,8 +2176,14 @@ nautilus_window_slot_navigate (NautilusWindowSlot *self,
     NautilusBookmark *bookmark;
     g_autolist (NautilusFile) selection = NULL;
 
-    /* While searching, maybe the user means to go "back" to no search. */
-    if (distance == -1 && nautilus_files_view_is_searching (self->content_view))
+    /*
+     * Нажатие "Назад" (Mouse4):
+     * 1) Если идет глубокий поиск (is_searching) -> отменяем поиск и остаемся в папке.
+     * 2) Если пользователь РЕАЛЬНО фильтрует папку (get_filter_active) -> отменяем фильтр и остаемся в папке.
+     */
+    if (distance == -1 &&
+        (nautilus_files_view_is_searching (self->content_view) ||
+         nautilus_window_slot_get_filter_active (self)))
     {
         nautilus_window_slot_set_search_visible (self, FALSE);
         return;
