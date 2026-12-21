@@ -1444,6 +1444,16 @@ nautilus_window_slot_open_location_full (NautilusWindowSlot *self,
 {
     nautilus_window_slot_set_search_global (self, FALSE);
 
+    /*
+     * НАВИГАЦИЯ: Если открывается обычная папка (вход в отфильтрованную папку,
+     * клик по сайдбару, хлебным крошкам или переход по истории) —
+     * закрываем поиск/фильтр и возвращаем адресную строку.
+     */
+    if (location != NULL && !g_file_has_uri_scheme (location, "search"))
+    {
+        nautilus_window_slot_set_search_visible (self, FALSE);
+    }
+
     if (self->location != NULL && g_file_equal (self->location, location))
     {
         if (self->content_view != NULL && new_selection != NULL)
@@ -1593,18 +1603,6 @@ nautilus_window_slot_set_location (NautilusWindowSlot *self,
          */
         nautilus_window_slot_update_title (self);
         return;
-    }
-
-    /*
-     * НАВИГАЦИЯ: Если пользователь ушел в ДРУГУЮ папку
-     * (кликнул по папке, Mouse4/Mouse5, сайдбар):
-     * Закрываем строку поиска и сбрасываем фильтр!
-     */
-    if (self->location != NULL && location != NULL &&
-        !g_file_has_uri_scheme (location, "search") &&
-        !g_file_has_uri_scheme (self->location, "search"))
-    {
-        nautilus_window_slot_set_search_visible (self, FALSE);
     }
 
     g_set_object (&self->location, location);
@@ -2576,15 +2574,7 @@ searching_to_search_visible_transform (GBinding     *binding,
         gboolean was_search_visible = nautilus_window_slot_get_search_visible (self);
         gboolean is_filter = nautilus_query_editor_get_current_folder_only (self->query_editor);
 
-        GFile *view_loc = (self->content_view != NULL) ? nautilus_files_view_get_location (self->content_view) : NULL;
-        GFile *slot_loc = self->location;
-
-        /* Мы в той же самой папке (переключение Ctrl+E)? */
-        gboolean same_folder = (view_loc != NULL && slot_loc != NULL &&
-                                (g_file_equal (view_loc, slot_loc) || g_file_has_uri_scheme (slot_loc, "search")));
-
-        /* Удерживаем инпут открытым ТОЛЬКО если это переключение Ctrl+E в ТОЙ ЖЕ папке */
-        g_value_set_boolean (to_value, was_search_visible && is_filter && same_folder);
+        g_value_set_boolean (to_value, was_search_visible && is_filter);
     }
 
     return TRUE;
