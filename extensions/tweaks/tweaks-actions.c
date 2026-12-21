@@ -89,99 +89,90 @@ static void
 on_copy_path_activated (NautilusMenuItem *item, gpointer user_data)
 {
     GList *files = (GList *) user_data;
-    TweaksConfig *config = tweaks_config_load ();
+    g_autoptr (TweaksConfig) config = tweaks_config_load ();
 
     const gchar *home = g_get_home_dir ();
     gsize home_len = home ? strlen (home) : 0;
     GString *text = g_string_new (NULL);
-    GList *l;
-    gboolean first = TRUE;
 
-    for (l = files; l != NULL; l = l->next)
+    for (GList *l = files; l != NULL; l = l->next)
     {
         NautilusFileInfo *file = NAUTILUS_FILE_INFO (l->data);
         g_autoptr (GFile) location = nautilus_file_info_get_location (file);
         if (!location)
             continue;
 
-        /* 1. Resolve remote server path if enabled */
-        g_autofree gchar *remote_path = NULL;
+        g_autofree gchar *final_path = NULL;
+
+        /* 1. Удаленный сервер (SFTP / SSHFS) */
         if (config->resolve_remotes)
-            remote_path = tweaks_remote_resolve_location_path (location);
+            final_path = tweaks_remote_resolve_location_path (location);
 
-        if (remote_path)
+        /* 2. Локальный путь */
+        if (!final_path)
         {
-            if (!first)
-                g_string_append_c (text, '\n');
-            first = FALSE;
+            g_autofree gchar *path = g_file_get_path (location);
+            if (!path)
+                continue;
 
-            g_string_append (text, remote_path);
-            continue;
-        }
-
-        /* 2. Local path processing */
-        g_autofree gchar *path = g_file_get_path (location);
-        if (!path)
-            continue;
-
-        g_autofree gchar *target_path = NULL;
-
-        /* Resolve symlink if requested */
-        if (config->resolve_symlinks && g_file_test (path, G_FILE_TEST_IS_SYMLINK))
-        {
-            char *resolved = realpath (path, NULL);
-            if (resolved)
+            /* Разрешение симлинков */
+            if (config->resolve_symlinks && g_file_test (path, G_FILE_TEST_IS_SYMLINK))
             {
-                target_path = g_strdup (resolved);
-                free (resolved);
-            }
-            else
-            {
-                g_autofree gchar *raw_link = g_file_read_link (path, NULL);
-                if (raw_link)
+                char *resolved = realpath (path, NULL);
+                if (resolved)
                 {
-                    if (g_path_is_absolute (raw_link))
+                    final_path = g_strdup (resolved);
+                    free (resolved);
+                }
+                else
+                {
+                    /* Битая ссылка: берем сырой путь ссылки и резолвим относительно родительской папки */
+                    g_autofree gchar *raw_link = g_file_read_link (path, NULL);
+                    if (raw_link)
                     {
-                        target_path = g_strdup (raw_link);
-                    }
-                    else
-                    {
-                        g_autofree gchar *parent_dir = g_path_get_dirname (path);
-                        target_path = g_build_filename (parent_dir, raw_link, NULL);
-                    }
+                        g_autoptr (GFile) parent = g_file_get_parent (location);
+                        g_autoptr (GFile) target = g_file_resolve_relative_path (parent ? parent : location, raw_link);
+                        if (target)
+                            final_path = g_file_get_path (target);
 
-                    const gchar *notify_argv[] = {
-                        "notify-send",
-                        "-u", "critical",
-                        "-i", "dialog-warning",
-                        _("Broken Symlink"),
-                        _("Target file does not exist, but link path was copied to clipboard"),
-                        NULL
-                    };
-                    g_spawn_async (NULL, (gchar **) notify_argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+                        const gchar *notify_argv[] = {
+                            "notify-send",
+                            "-u", "critical",
+                            "-i", "dialog-warning",
+                            _("Broken Symlink"),
+                            _("Target file does not exist, but link path was copied to clipboard"),
+                            NULL
+                        };
+                        g_spawn_async (NULL, (gchar **) notify_argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+                    }
+                }
+            }
+
+            if (!final_path)
+                final_path = g_steal_pointer (&path);
+
+            /* Сокращение $HOME до ~ */
+            if (config->shorten_home && home && g_str_has_prefix (final_path, home))
+            {
+                if (final_path[home_len] == '\0')
+                {
+                    g_free (final_path);
+                    final_path = g_strdup ("~");
+                }
+                else if (final_path[home_len] == '/')
+                {
+                    gchar *shortened = g_strdup_printf ("~%s", final_path + home_len);
+                    g_free (final_path);
+                    final_path = shortened;
                 }
             }
         }
 
-        const gchar *candidate_path = target_path ? target_path : path;
-
-        if (!first)
-            g_string_append_c (text, '\n');
-        first = FALSE;
-
-        /* Local path: apply shorten $HOME to ~ */
-        if (config->shorten_home && home && g_strcmp0 (candidate_path, home) == 0)
+        if (final_path)
         {
-            g_string_append (text, "~");
-        }
-        else if (config->shorten_home && home && g_str_has_prefix (candidate_path, home) && candidate_path[home_len] == '/')
-        {
-            g_string_append_c (text, '~');
-            g_string_append (text, candidate_path + home_len);
-        }
-        else
-        {
-            g_string_append (text, candidate_path);
+            if (text->len > 0)
+                g_string_append_c (text, '\n');
+            g_string_append (text, final_path);
         }
     }
 
@@ -196,7 +187,6 @@ on_copy_path_activated (NautilusMenuItem *item, gpointer user_data)
     }
 
     g_string_free (text, TRUE);
-    tweaks_config_free (config);
 }
 
 /* -------------------------------------------------------------------------- */

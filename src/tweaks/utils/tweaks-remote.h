@@ -56,6 +56,16 @@ gchar           *tweaks_remote_resolve_path      (const gchar *local_path);
 /* Reads # RemotePath: for given Host from ~/.ssh/config if specified */
 gchar           *tweaks_remote_get_configured_remote_path (const gchar *host_name);
 
+/* Checks if GFile location is remote (works for both sshfs/rclone mounts and native GVfs URIs) */
+gboolean         tweaks_remote_is_file_remote    (GFile *location);
+
+/* Resolves GFile location to real server path.
+ * Returns newly-allocated string (e.g. "/var/www") or NULL if location is local. */
+gchar           *tweaks_remote_resolve_location_path (GFile *location);
+
+/* Gets TweaksMountInfo from GFile location (supports sftp://, ftp://, gvfsd-fuse, sshfs, rclone) */
+TweaksMountInfo *tweaks_mount_info_get_for_location  (GFile *location);
+
 /* -------------------------------------------------------------------------- */
 /* Remote Servers Discovery (~/.ssh/config & rclone.conf)                     */
 /* -------------------------------------------------------------------------- */
@@ -84,23 +94,14 @@ GSubprocess *tweaks_remote_ssh_spawn (const gchar       *host,
                                       GSubprocessFlags   flags,
                                       GError           **error);
 
-gboolean tweaks_remote_ssh_exec_sync (const gchar  *host,
-                                      const gchar  *command,
-                                      guint         timeout_sec,
-                                      gchar       **stdout_buf,
-                                      gchar       **stderr_buf,
-                                      gint         *exit_code,
-                                      GError      **error);
-
-                                      /* Checks if GFile location is remote (works for both sshfs/rclone mounts and native GVfs URIs) */
-                                      gboolean tweaks_remote_is_file_remote (GFile *location);
-                                      
-                                      /* Resolves GFile location to real server path.
-                                       * Returns newly-allocated string (e.g. "/var/www") or NULL if location is local. */
-                                      gchar *tweaks_remote_resolve_location_path (GFile *location);
-                                      
-                                      /* Gets TweaksMountInfo from GFile location (supports sftp://, ftp://, gvfsd-fuse, sshfs, rclone) */
-                                      TweaksMountInfo *tweaks_mount_info_get_for_location (GFile *location);
-#endif /* TWEAKS_REMOTE_H */
+gboolean     tweaks_remote_ssh_exec_sync (const gchar  *host,
+                                          const gchar  *command,
+                                          guint         timeout_sec,
+                                          gchar       **stdout_buf,
+                                          gchar       **stderr_buf,
+                                          gint         *exit_code,
+                                          GError      **error);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (TweaksMountInfo, tweaks_mount_info_free)
+
+#endif /* TWEAKS_REMOTE_H */

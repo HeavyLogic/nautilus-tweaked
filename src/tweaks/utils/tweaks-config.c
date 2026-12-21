@@ -113,8 +113,6 @@ static const gchar default_config_content[] =
     "remote_dirs = /mnt/Remote\n\n"
     "# Emblem for mounted directories\n"
     "emblem = globe\n\n"
-    "# Fast server-side search via ripgrep over SSH\n"
-    "search_with_ripgrep = true\n\n"
     "[Debug]\n"
     "debug = false\n";
 
@@ -188,8 +186,8 @@ ensure_default_config_exists (const gchar *config_path)
 TweaksConfig *
 tweaks_config_load (void)
 {
-    tweaks_i18n_init();
-    
+    tweaks_i18n_init ();
+
     TweaksConfig *config = g_new0 (TweaksConfig, 1);
     config->ide                 = g_strdup ("code");
     config->terminal            = g_strdup ("kgx");
@@ -203,7 +201,6 @@ tweaks_config_load (void)
     config->sftp_backend        = g_strdup ("gvfs");
     config->emblem              = g_strdup ("globe");
     config->remote_dirs         = g_strsplit ("/mnt/Remote", ",", -1);
-    config->search_with_ripgrep = TRUE;
     config->debug               = FALSE;
 
     /* Правильный путь: ~/.config/nautilus/tweaks-config.ini */
@@ -272,10 +269,6 @@ tweaks_config_load (void)
 
         val = g_key_file_get_string (keyfile, "Remote", "emblem", NULL);
         if (val && strlen (g_strstrip (val)) > 0) { g_free (config->emblem); config->emblem = val; } else { g_free (val); }
-
-        b = g_key_file_get_boolean (keyfile, "Remote", "search_with_ripgrep", &err);
-        if (!err) config->search_with_ripgrep = b;
-        g_clear_error (&err);
 
         b = g_key_file_get_boolean (keyfile, "Debug", "debug", &err);
         if (!err) config->debug = b;

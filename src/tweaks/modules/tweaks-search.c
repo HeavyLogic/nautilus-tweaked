@@ -8,6 +8,7 @@
 #include "nautilus-search-popover.h"
 #include "../utils/tweaks-config.h"
 #include "../utils/tweaks-remote.h"
+#include "../utils/tweaks-log.h"
 
 #include <string.h>
 #include <gio/gio.h>
@@ -15,26 +16,90 @@
 typedef struct {
     NautilusSearchProvider *provider;
     NautilusQuery          *query;
+    GFile                  *toplevel;
     GHashTable             *seen_uris;
-    char                   *uri_prefix;
-    guint                  *pending_tasks;
+    guint                   pending_tasks;
 } AsyncSearchContext;
 
+typedef struct {
+    gchar   *fd_bin; /* "fd", "fdfind" или NULL */
+    gboolean has_rg;
+} RemoteCaps;
+
+static GHashTable *g_remote_caps_cache = NULL;
+
+/* -------------------------------------------------------------------------- */
+/* Remote Capabilities Probe & Cache                                          */
+/* -------------------------------------------------------------------------- */
+
+static RemoteCaps *
+get_remote_caps (const gchar *host)
+{
+    if (g_remote_caps_cache == NULL)
+    {
+        g_remote_caps_cache = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+    }
+
+    RemoteCaps *caps = g_hash_table_lookup (g_remote_caps_cache, host);
+    if (caps != NULL)
+        return caps;
+
+    log_debug ("[SEARCH] Probing remote host '%s' for fd/rg...", host);
+
+    g_autofree gchar *stdout_buf = NULL;
+    g_autofree gchar *stderr_buf = NULL;
+    g_autoptr (GError) error = NULL;
+    gint exit_code = 0;
+
+    gboolean ok = tweaks_remote_ssh_exec_sync (
+        host,
+        "command -v fd || command -v fdfind; command -v rg",
+        3,
+        &stdout_buf,
+        &stderr_buf,
+        &exit_code,
+        &error
+    );
+
+    if (!ok || stdout_buf == NULL)
+    {
+        log_debug ("[SEARCH] SSH probe failed for host '%s': %s (exit=%d)",
+                   host, error ? error->message : "unknown", exit_code);
+        return NULL;
+    }
+
+    caps = g_new0 (RemoteCaps, 1);
+    if (strstr (stdout_buf, "fdfind") != NULL)
+        caps->fd_bin = g_strdup ("fdfind");
+    else if (strstr (stdout_buf, "fd") != NULL)
+        caps->fd_bin = g_strdup ("fd");
+
+    if (strstr (stdout_buf, "rg") != NULL)
+        caps->has_rg = TRUE;
+
+    log_debug ("[SEARCH] Host '%s' probed: fd_bin='%s', has_rg=%d",
+               host, caps->fd_bin ? caps->fd_bin : "none", caps->has_rg);
+
+    g_hash_table_insert (g_remote_caps_cache, g_strdup (host), caps);
+    return caps;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Output Processing & Hit Emitting                                           */
+/* -------------------------------------------------------------------------- */
+
 static void
-process_output_buffer (NautilusSearchProvider *provider,
-                       const char             *stdout_buf,
-                       const char             *uri_prefix,
-                       NautilusQuery          *query,
-                       GHashTable             *seen_uris)
+process_output_buffer (AsyncSearchContext *ctx,
+                       const char         *stdout_buf)
 {
     if (stdout_buf == NULL || *stdout_buf == '\0')
         return;
 
     g_auto (GStrv) lines = g_strsplit (stdout_buf, "\n", -1);
-    gboolean check_filters = (nautilus_query_has_mime_types (query) ||
-                              nautilus_query_get_date_range (query) != NULL);
-
-    GCancellable *cancellable = nautilus_search_provider_get_cancellable (provider);
+    gboolean check_filters = (nautilus_query_has_mime_types (ctx->query) ||
+                              nautilus_query_get_date_range (ctx->query) != NULL);
+    GCancellable *cancellable = nautilus_search_provider_get_cancellable (ctx->provider);
+    guint added_count = 0;
 
     for (int i = 0; lines[i] != NULL; i++)
     {
@@ -42,21 +107,25 @@ process_output_buffer (NautilusSearchProvider *provider,
         if (line[0] == '\0')
             continue;
 
-        g_autoptr (GFile) file = NULL;
-        g_autofree char *uri = NULL;
+        /* Убираем префикс ./ при наличии */
+        while (g_str_has_prefix (line, "./"))
+            line += 2;
 
-        if (uri_prefix != NULL)
+        g_autoptr (GFile) file = NULL;
+        if (g_path_is_absolute (line))
         {
-            uri = g_strconcat (uri_prefix, line, NULL);
-            file = g_file_new_for_uri (uri);
+            file = g_file_new_for_path (line);
         }
         else
         {
-            file = g_file_new_for_path (line);
-            uri = g_file_get_uri (file);
+            file = g_file_resolve_relative_path (ctx->toplevel, line);
         }
 
-        if (g_hash_table_contains (seen_uris, uri))
+        if (file == NULL)
+            continue;
+
+        g_autofree char *uri = g_file_get_uri (file);
+        if (uri == NULL || g_hash_table_contains (ctx->seen_uris, uri))
             continue;
 
         if (check_filters)
@@ -67,17 +136,17 @@ process_output_buffer (NautilusSearchProvider *provider,
                                                             cancellable, NULL);
             if (info != NULL)
             {
-                if (nautilus_query_has_mime_types (query))
+                if (nautilus_query_has_mime_types (ctx->query))
                 {
                     const char *mime = g_file_info_get_content_type (info);
-                    if (!nautilus_query_matches_mime_type (query, mime))
+                    if (!nautilus_query_matches_mime_type (ctx->query, mime))
                         continue;
                 }
 
-                g_autoptr (GPtrArray) date_range = nautilus_query_get_date_range (query);
+                g_autoptr (GPtrArray) date_range = nautilus_query_get_date_range (ctx->query);
                 if (date_range != NULL)
                 {
-                    NautilusSearchTimeType type = nautilus_query_get_search_type (query);
+                    NautilusSearchTimeType type = nautilus_query_get_search_type (ctx->query);
                     GDateTime *target_date = (type == NAUTILUS_SEARCH_TIME_TYPE_LAST_ACCESS) ?
                                              g_file_info_get_access_date_time (info) :
                                              g_file_info_get_modification_date_time (info);
@@ -91,15 +160,23 @@ process_output_buffer (NautilusSearchProvider *provider,
             }
         }
 
-        g_hash_table_add (seen_uris, g_strdup (uri));
+        g_hash_table_add (ctx->seen_uris, g_strdup (uri));
 
         NautilusSearchHit *hit = nautilus_search_hit_new (uri);
         nautilus_search_hit_set_fts_rank (hit, 1.0);
-        nautilus_search_provider_add_hit (provider, hit);
+        nautilus_search_provider_add_hit (ctx->provider, hit);
+        added_count++;
     }
 
-    nautilus_search_provider_flush_hits (provider);
+    log_debug ("[SEARCH] Buffer processed: +%u hits (unique total: %u)",
+               added_count, g_hash_table_size (ctx->seen_uris));
+
+    nautilus_search_provider_flush_hits (ctx->provider);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Subprocess Lifecycle & Async Communication                                 */
+/* -------------------------------------------------------------------------- */
 
 static void
 on_subprocess_communicated (GObject      *source_object,
@@ -111,9 +188,8 @@ on_subprocess_communicated (GObject      *source_object,
     g_autofree char *stdout_buf = NULL;
     g_autoptr (GError) error = NULL;
 
-    /* Отписываемся от сигнала отмены, так как процесс уже завершился */
     GCancellable *cancellable = nautilus_search_provider_get_cancellable (ctx->provider);
-    gulong handler_id = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (proc), "cancel-handler-id"));
+    gulong handler_id = (gulong) GPOINTER_TO_SIZE (g_object_get_data (G_OBJECT (proc), "cancel-handler-id"));
     if (handler_id > 0 && cancellable != NULL)
     {
         g_cancellable_disconnect (cancellable, handler_id);
@@ -121,22 +197,26 @@ on_subprocess_communicated (GObject      *source_object,
 
     g_subprocess_communicate_utf8_finish (proc, res, &stdout_buf, NULL, &error);
 
-    /*
-     * ЕСЛИ ПОИСК БЫЛ ОТМЕНЕН (Esc или новый запрос):
-     * Игнорируем остаточный вывод и ничего не добавляем в окно!
-     */
-    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) && stdout_buf != NULL)
+    gboolean is_cancelled = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    gint exit_code = g_subprocess_get_if_exited (proc) ? g_subprocess_get_exit_status (proc) : -1;
+
+    log_debug ("[SEARCH] Subprocess finished: cancelled=%d, exit_code=%d, error=%s",
+               is_cancelled, exit_code, error ? error->message : "none");
+
+    if (!is_cancelled && stdout_buf != NULL)
     {
-        process_output_buffer (ctx->provider, stdout_buf, ctx->uri_prefix, ctx->query, ctx->seen_uris);
+        process_output_buffer (ctx, stdout_buf);
     }
 
-    *(ctx->pending_tasks) -= 1;
-    if (*(ctx->pending_tasks) == 0)
+    ctx->pending_tasks -= 1;
+    if (ctx->pending_tasks == 0)
     {
+        log_debug ("[SEARCH] All search tasks completed. Total unique hits: %u",
+                   g_hash_table_size (ctx->seen_uris));
+
         nautilus_search_provider_finished (ctx->provider);
         g_hash_table_destroy (ctx->seen_uris);
-        g_free (ctx->uri_prefix);
-        g_free (ctx->pending_tasks);
+        g_object_unref (ctx->toplevel);
         g_object_unref (ctx->provider);
         g_object_unref (ctx->query);
         g_free (ctx);
@@ -147,49 +227,34 @@ static void
 on_search_cancelled (GCancellable *cancellable,
                      GSubprocess  *proc)
 {
-    /* Посылаем процессу немедленный сигнал на уничтожение (аналог kill -9) */
+    log_debug ("[SEARCH] Search cancelled by user -> Force killing subprocess");
     g_subprocess_force_exit (proc);
 }
 
 static void
-spawn_async_search_task (GPtrArray          *argv,
-                         AsyncSearchContext *ctx)
+spawn_async_task (GSubprocess        *proc,
+                  AsyncSearchContext *ctx)
 {
-    g_ptr_array_add (argv, NULL);
-
-    g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
-    );
-
-    g_autoptr (GError) error = NULL;
-    GSubprocess *proc = g_subprocess_launcher_spawnv (
-        launcher, (const gchar * const *) argv->pdata, &error
-    );
-
-    if (error != NULL)
-    {
-        g_debug ("Failed to spawn async command: %s", error->message);
-        *(ctx->pending_tasks) -= 1;
-        return;
-    }
-
     GCancellable *cancellable = nautilus_search_provider_get_cancellable (ctx->provider);
     gulong cancel_handler_id = 0;
 
-    /*
-     * Если отмена уже произошла до запуска — сразу убиваем
-     */
     if (g_cancellable_is_cancelled (cancellable))
     {
+        log_debug ("[SEARCH] Task cancelled before launch");
         g_subprocess_force_exit (proc);
-        *(ctx->pending_tasks) -= 1;
-        g_object_unref (proc);
+        ctx->pending_tasks -= 1;
+        if (ctx->pending_tasks == 0)
+        {
+            nautilus_search_provider_finished (ctx->provider);
+            g_hash_table_destroy (ctx->seen_uris);
+            g_object_unref (ctx->toplevel);
+            g_object_unref (ctx->provider);
+            g_object_unref (ctx->query);
+            g_free (ctx);
+        }
         return;
     }
 
-    /*
-     * Подписываемся на отмену: при Esc или новом поиске сработает on_search_cancelled
-     */
     if (cancellable != NULL)
     {
         cancel_handler_id = g_cancellable_connect (cancellable,
@@ -198,22 +263,29 @@ spawn_async_search_task (GPtrArray          *argv,
                                                    g_object_unref);
     }
 
-    /* Сохраняем handler_id, чтобы отписаться по нормальному завершению */
-    g_object_set_data (G_OBJECT (proc), "cancel-handler-id", GUINT_TO_POINTER (cancel_handler_id));
+    g_object_set_data (G_OBJECT (proc), "cancel-handler-id", GSIZE_TO_POINTER ((gsize) cancel_handler_id));
 
-    g_subprocess_communicate_utf8_async (proc, NULL,
-                                         cancellable,
+    g_subprocess_communicate_utf8_async (proc, NULL, cancellable,
                                          on_subprocess_communicated, ctx);
-    g_object_unref (proc);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Local Search Spawners                                                      */
+/* -------------------------------------------------------------------------- */
+
 static void
-launch_fd (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSearchContext *ctx)
+launch_local_fd (GFile              *toplevel,
+                 NautilusQuery      *query,
+                 TweaksConfig       *config,
+                 AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
     if (!top_path || !search_text || *search_text == '\0')
+    {
+        ctx->pending_tasks -= 1;
         return;
+    }
 
     gboolean recursive = nautilus_query_recursive (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
@@ -223,9 +295,11 @@ launch_fd (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSea
     g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("-i"));
 
+    if (show_hidden)
+        g_ptr_array_add (argv, g_strdup ("--hidden"));
+
     if (show_hidden && config->blacklist)
     {
-        g_ptr_array_add (argv, g_strdup ("--hidden"));
         for (int i = 0; config->blacklist[i] != NULL; i++)
         {
             if (config->blacklist[i][0] != '\0')
@@ -246,18 +320,44 @@ launch_fd (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSea
     g_ptr_array_add (argv, g_strdup ("--"));
     g_ptr_array_add (argv, g_strdup (search_text));
     g_ptr_array_add (argv, g_strdup (top_path));
+    g_ptr_array_add (argv, NULL);
 
-    spawn_async_search_task (argv, ctx);
+    log_debug ("[SEARCH] Spawning local fd in '%s' for '%s'", top_path, search_text);
+
+    g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
+    );
+
+    g_autoptr (GError) error = NULL;
+    GSubprocess *proc = g_subprocess_launcher_spawnv (
+        launcher, (const gchar * const *) argv->pdata, &error
+    );
     g_ptr_array_free (argv, TRUE);
+
+    if (error != NULL)
+    {
+        log_debug ("[SEARCH] Failed to spawn local fd: %s", error->message);
+        ctx->pending_tasks -= 1;
+        return;
+    }
+
+    spawn_async_task (proc, ctx);
+    g_object_unref (proc);
 }
 
 static void
-launch_rg (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSearchContext *ctx)
+launch_local_rg (GFile              *toplevel,
+                 NautilusQuery      *query,
+                 TweaksConfig       *config,
+                 AsyncSearchContext *ctx)
 {
     g_autofree char *top_path = g_file_get_path (toplevel);
     g_autofree char *search_text = nautilus_query_get_text (query);
     if (!top_path || !search_text || *search_text == '\0')
+    {
+        ctx->pending_tasks -= 1;
         return;
+    }
 
     gboolean recursive = nautilus_query_recursive (query);
     gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
@@ -268,6 +368,9 @@ launch_rg (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSea
     g_ptr_array_add (argv, g_strdup ("-i"));
     g_ptr_array_add (argv, g_strdup ("-F"));
     g_ptr_array_add (argv, g_strdup ("--no-messages"));
+
+    if (show_hidden)
+        g_ptr_array_add (argv, g_strdup ("--hidden"));
 
     if (config->max_filesize && g_strcmp0 (config->max_filesize, "0") != 0 && *config->max_filesize != '\0')
     {
@@ -289,7 +392,6 @@ launch_rg (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSea
 
     if (show_hidden && config->blacklist)
     {
-        g_ptr_array_add (argv, g_strdup ("--hidden"));
         for (int i = 0; config->blacklist[i] != NULL; i++)
         {
             if (config->blacklist[i][0] != '\0')
@@ -309,148 +411,305 @@ launch_rg (GFile *toplevel, NautilusQuery *query, TweaksConfig *config, AsyncSea
     g_ptr_array_add (argv, g_strdup ("--"));
     g_ptr_array_add (argv, g_strdup (search_text));
     g_ptr_array_add (argv, g_strdup (top_path));
+    g_ptr_array_add (argv, NULL);
 
-    spawn_async_search_task (argv, ctx);
+    log_debug ("[SEARCH] Spawning local rg in '%s' for content '%s'", top_path, search_text);
+
+    g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
+    );
+
+    g_autoptr (GError) error = NULL;
+    GSubprocess *proc = g_subprocess_launcher_spawnv (
+        launcher, (const gchar * const *) argv->pdata, &error
+    );
     g_ptr_array_free (argv, TRUE);
+
+    if (error != NULL)
+    {
+        log_debug ("[SEARCH] Failed to spawn local rg: %s", error->message);
+        ctx->pending_tasks -= 1;
+        return;
+    }
+
+    spawn_async_task (proc, ctx);
+    g_object_unref (proc);
 }
 
-/* Универсальный запуск поиска на сервере через SSH (работает для sftp:// и для /mnt/Remote/) */
+/* -------------------------------------------------------------------------- */
+/* Remote Search Spawners (over SSH)                                          */
+/* -------------------------------------------------------------------------- */
+
 static void
-launch_remote_ssh (GFile *toplevel, NautilusQuery *query, TweaksMountInfo *mount_info, AsyncSearchContext *ctx)
+launch_remote_fd (const gchar        *host,
+                  const gchar        *fd_bin,
+                  const gchar        *remote_path,
+                  NautilusQuery      *query,
+                  TweaksConfig       *config,
+                  AsyncSearchContext *ctx)
 {
     g_autofree char *search_text = nautilus_query_get_text (query);
-    if (!mount_info->ssh_host || !search_text || *search_text == '\0')
-        return;
+    g_autofree char *quoted_text = g_shell_quote (search_text);
+    g_autofree char *quoted_path = g_shell_quote (remote_path);
 
-    /* Определяем реальный путь на сервере (например, /var/www) */
-    g_autofree char *remote_path = tweaks_remote_resolve_location_path (toplevel);
-    if (!remote_path)
-        remote_path = g_strdup ("/");
-
-    NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
-    gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
     gboolean recursive = nautilus_query_recursive (query);
+    gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
 
-    GString *remote_cmd = g_string_new ("");
-    if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
-    {
-        g_string_append_printf (remote_cmd, "rg --no-messages -l -i -F -- '%s'", search_text);
-    }
-    else
-    {
-        /* Если на сервере есть fd — используем его, иначе быстрый find */
-        g_string_append_printf (remote_cmd,
-                                "if command -v fd >/dev/null 2>&1; then fd -F -i '%s'; "
-                                "else find . -iname '*%s*'; fi",
-                                search_text, search_text);
-    }
+    GString *cmd = g_string_new ("");
+    g_string_append_printf (cmd, "cd %s && %s -F -i", quoted_path, fd_bin);
 
     if (show_hidden)
-        g_string_append (remote_cmd, " --hidden");
+        g_string_append (cmd, " --hidden");
 
     if (!recursive)
-        g_string_append (remote_cmd, " --max-depth 1");
+        g_string_append (cmd, " --max-depth 1");
 
-    g_string_append_printf (remote_cmd, " '%s'", remote_path);
-
-    /*
-     * Префикс для обратной склейки:
-     * Если это GVfs (sftp://host/path) -> префикс sftp://host
-     * Если это SSHFS папка (/mnt/Remote/host/path) -> префикс /mnt/Remote/host
-     */
-    g_autofree char *toplevel_uri = g_file_get_uri (toplevel);
-    if (g_str_has_prefix (toplevel_uri, "sftp://"))
+    if (show_hidden && config->blacklist)
     {
-        ctx->uri_prefix = g_strdup_printf ("sftp://%s", mount_info->ssh_host);
-    }
-    else if (mount_info->mount_point)
-    {
-        ctx->uri_prefix = g_strdup (mount_info->mount_point);
+        for (int i = 0; config->blacklist[i] != NULL; i++)
+        {
+            if (config->blacklist[i][0] != '\0')
+            {
+                const char *pat = (config->blacklist[i][0] == '!') ? config->blacklist[i] + 1 : config->blacklist[i];
+                g_autofree char *qpat = g_shell_quote (pat);
+                g_string_append_printf (cmd, " -E %s", qpat);
+            }
+        }
     }
 
-    /* Запускаем SSH-команду через наш хелпер из tweaks-remote! */
+    g_string_append_printf (cmd, " -- %s", quoted_text);
+
+    log_debug ("[SEARCH] Remote fd on '%s': %s", host, cmd->str);
+
     g_autoptr (GError) error = NULL;
     GSubprocess *proc = tweaks_remote_ssh_spawn (
-        mount_info->ssh_host,
-        remote_cmd->str,
+        host,
+        cmd->str,
         15,
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
         &error
     );
-
-    g_string_free (remote_cmd, TRUE);
+    g_string_free (cmd, TRUE);
 
     if (error != NULL)
     {
-        g_debug ("Failed to spawn remote search: %s", error->message);
-        *(ctx->pending_tasks) -= 1;
+        log_debug ("[SEARCH] Failed to spawn remote fd: %s", error->message);
+        ctx->pending_tasks -= 1;
         return;
     }
 
-    g_subprocess_communicate_utf8_async (proc, NULL,
-                                         nautilus_search_provider_get_cancellable (ctx->provider),
-                                         on_subprocess_communicated, ctx);
+    spawn_async_task (proc, ctx);
     g_object_unref (proc);
 }
 
-/* Главный диспетчер глубокого поиска */
+static void
+launch_remote_rg (const gchar        *host,
+                  const gchar        *remote_path,
+                  NautilusQuery      *query,
+                  TweaksConfig       *config,
+                  AsyncSearchContext *ctx)
+{
+    g_autofree char *search_text = nautilus_query_get_text (query);
+    g_autofree char *quoted_text = g_shell_quote (search_text);
+    g_autofree char *quoted_path = g_shell_quote (remote_path);
+
+    gboolean recursive = nautilus_query_recursive (query);
+    gboolean show_hidden = nautilus_query_get_show_hidden_files (query);
+
+    GString *cmd = g_string_new ("");
+    g_string_append_printf (cmd, "cd %s && rg -l -i -F --no-messages", quoted_path);
+
+    if (show_hidden)
+        g_string_append (cmd, " --hidden");
+
+    if (!recursive)
+        g_string_append (cmd, " --max-depth 1");
+
+    if (config->max_filesize && g_strcmp0 (config->max_filesize, "0") != 0 && *config->max_filesize != '\0')
+    {
+        g_autofree char *qsize = g_shell_quote (config->max_filesize);
+        g_string_append_printf (cmd, " --max-filesize %s", qsize);
+    }
+
+    if (config->content_blacklist)
+    {
+        for (int i = 0; config->content_blacklist[i] != NULL; i++)
+        {
+            if (config->content_blacklist[i][0] != '\0')
+            {
+                g_autofree char *qpat = g_shell_quote (config->content_blacklist[i]);
+                g_string_append_printf (cmd, " -g %s", qpat);
+            }
+        }
+    }
+
+    if (show_hidden && config->blacklist)
+    {
+        for (int i = 0; config->blacklist[i] != NULL; i++)
+        {
+            if (config->blacklist[i][0] != '\0')
+            {
+                g_autofree char *qpat = g_shell_quote (config->blacklist[i]);
+                g_string_append_printf (cmd, " -g %s", qpat);
+            }
+        }
+    }
+
+    g_string_append_printf (cmd, " -- %s", quoted_text);
+
+    log_debug ("[SEARCH] Remote rg on '%s': %s", host, cmd->str);
+
+    g_autoptr (GError) error = NULL;
+    GSubprocess *proc = tweaks_remote_ssh_spawn (
+        host,
+        cmd->str,
+        15,
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+        &error
+    );
+    g_string_free (cmd, TRUE);
+
+    if (error != NULL)
+    {
+        log_debug ("[SEARCH] Failed to spawn remote rg: %s", error->message);
+        ctx->pending_tasks -= 1;
+        return;
+    }
+
+    spawn_async_task (proc, ctx);
+    g_object_unref (proc);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Main Search Dispatcher                                                     */
+/* -------------------------------------------------------------------------- */
+
 gboolean
 nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                GFile                  *toplevel,
                                NautilusQuery          *query)
 {
-    g_autoptr (TweaksConfig) config = tweaks_config_load ();
-    g_autoptr (TweaksMountInfo) mount_info = tweaks_mount_info_get_for_location (toplevel);
+    g_autofree char *search_text = nautilus_query_get_text (query);
+    if (!search_text || *search_text == '\0')
+        return FALSE;
 
+    g_autofree char *toplevel_uri = g_file_get_uri (toplevel);
+    log_debug ("[SEARCH] Query '%s' initiated at '%s'", search_text, toplevel_uri);
+
+    g_autoptr (TweaksConfig) config = tweaks_config_load ();
+
+    TweaksMountInfo *mount_info = tweaks_mount_info_get_for_location (toplevel);
     gboolean is_ssh = (mount_info != NULL &&
                        mount_info->mode == TWEAKS_FS_SSHFS &&
-                       mount_info->ssh_host != NULL);
+                       mount_info->ssh_host != NULL &&
+                       strlen (mount_info->ssh_host) > 0);
     gboolean is_real_local = (g_file_is_native (toplevel) && !is_ssh);
 
+    log_debug ("[SEARCH] Location evaluated: is_real_local=%d, is_ssh=%d (host=%s)",
+               is_real_local, is_ssh, is_ssh ? mount_info->ssh_host : "none");
+
+    /* 1. Если не локальный диск и не SSH (FTP, SMB, Google Drive) -> Нативный поиск Nautilus */
+    if (!is_real_local && !is_ssh)
+    {
+        log_debug ("[SEARCH] Location is not native local nor SSH -> Fallback to native search");
+        tweaks_mount_info_free (mount_info);
+        return FALSE;
+    }
+
     NautilusSearchMatchMode match_mode = nautilus_query_get_match_mode (query);
+
+    /* 2. Локальный SSD */
+    if (is_real_local)
+    {
+        tweaks_mount_info_free (mount_info);
+
+        AsyncSearchContext *ctx = g_new0 (AsyncSearchContext, 1);
+        ctx->provider = g_object_ref (provider);
+        ctx->query = g_object_ref (query);
+        ctx->toplevel = g_object_ref (toplevel);
+        ctx->seen_uris = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+
+        if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
+        {
+            ctx->pending_tasks = 1;
+            launch_local_fd (toplevel, query, config, ctx);
+        }
+        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+        {
+            ctx->pending_tasks = 1;
+            launch_local_rg (toplevel, query, config, ctx);
+        }
+        else /* NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME */
+        {
+            ctx->pending_tasks = 2;
+            launch_local_fd (toplevel, query, config, ctx);
+            launch_local_rg (toplevel, query, config, ctx);
+        }
+        return TRUE;
+    }
+
+    /* 3. Удаленный SSH-сервер (sftp:// или смонтированный через sshfs) */
+    RemoteCaps *caps = get_remote_caps (mount_info->ssh_host);
+    if (caps == NULL)
+    {
+        log_debug ("[SEARCH] Remote host '%s' probe failed -> Fallback to native search",
+                   mount_info->ssh_host);
+        tweaks_mount_info_free (mount_info);
+        return FALSE;
+    }
+
+    guint tasks = 0;
+    if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
+    {
+        tasks = (caps->fd_bin != NULL) ? 1 : 0;
+    }
+    else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+    {
+        tasks = caps->has_rg ? 1 : 0;
+    }
+    else /* NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME */
+    {
+        tasks = (caps->fd_bin != NULL ? 1 : 0) + (caps->has_rg ? 1 : 0);
+    }
+
+    if (tasks == 0)
+    {
+        log_debug ("[SEARCH] Host '%s' lacks required tools (fd=%s, rg=%d) for mode %d -> Fallback to native search",
+                   mount_info->ssh_host, caps->fd_bin ? caps->fd_bin : "none", caps->has_rg, match_mode);
+        tweaks_mount_info_free (mount_info);
+        return FALSE;
+    }
+
+    g_autofree char *remote_path = tweaks_remote_resolve_location_path (toplevel);
+    if (!remote_path || *remote_path == '\0')
+        remote_path = g_strdup ("/");
 
     AsyncSearchContext *ctx = g_new0 (AsyncSearchContext, 1);
     ctx->provider = g_object_ref (provider);
     ctx->query = g_object_ref (query);
+    ctx->toplevel = g_object_ref (toplevel);
     ctx->seen_uris = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-    ctx->uri_prefix = NULL;
-    ctx->pending_tasks = g_new0 (guint, 1);
+    ctx->pending_tasks = tasks;
 
-    /* 1. Честный локальный SSD */
-    if (is_real_local)
+    log_debug ("[SEARCH] Starting fast remote search on '%s' (path: '%s', tasks: %u)",
+               mount_info->ssh_host, remote_path, tasks);
+
+    if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
     {
-        if (match_mode == NAUTILUS_SEARCH_MATCH_FILENAME_ONLY)
-        {
-            *(ctx->pending_tasks) = 1;
-            launch_fd (toplevel, query, config, ctx);
-        }
-        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_AND_FILENAME)
-        {
-            *(ctx->pending_tasks) = 2;
-            launch_fd (toplevel, query, config, ctx);
-            launch_rg (toplevel, query, config, ctx);
-        }
-        else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
-        {
-            *(ctx->pending_tasks) = 1;
-            launch_rg (toplevel, query, config, ctx);
-        }
-        return TRUE;
+        launch_remote_fd (mount_info->ssh_host, caps->fd_bin, remote_path, query, config, ctx);
+    }
+    else if (match_mode == NAUTILUS_SEARCH_MATCH_CONTENT_ONLY)
+    {
+        launch_remote_rg (mount_info->ssh_host, remote_path, query, config, ctx);
+    }
+    else
+    {
+        if (caps->fd_bin != NULL)
+            launch_remote_fd (mount_info->ssh_host, caps->fd_bin, remote_path, query, config, ctx);
+        if (caps->has_rg)
+            launch_remote_rg (mount_info->ssh_host, remote_path, query, config, ctx);
     }
 
-    /* 2. Удаленный SSH-сервер (sftp:// или смонтированный через sshfs) */
-    if (is_ssh && config->search_with_ripgrep)
-    {
-        *(ctx->pending_tasks) = 1;
-        launch_remote_ssh (toplevel, query, mount_info, ctx);
-        return TRUE;
-    }
-
-    g_hash_table_destroy (ctx->seen_uris);
-    g_free (ctx->pending_tasks);
-    g_object_unref (ctx->provider);
-    g_object_unref (ctx->query);
-    g_free (ctx);
-
-    return FALSE;
+    tweaks_mount_info_free (mount_info);
+    return TRUE;
 }

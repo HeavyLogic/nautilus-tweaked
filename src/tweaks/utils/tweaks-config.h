@@ -25,7 +25,6 @@ typedef struct {
     gchar    *sftp_backend;       /* "gvfs" or "sshfs" */
     gchar   **remote_dirs;
     gchar    *emblem;
-    gboolean  search_with_ripgrep;
 
     /* Debug */
     gboolean  debug;

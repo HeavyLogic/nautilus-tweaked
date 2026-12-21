@@ -6,12 +6,13 @@
 
 G_BEGIN_DECLS
 
-/* Возвращает TRUE, если поиск был перехвачен ripgrep (локально или SFTP) */
+/* 
+ * Главная точка входа поиска.
+ * Возвращает TRUE, если поиск перехвачен быстрым акселератором (локальный SSD или SSH с fd/rg).
+ * Возвращает FALSE, если нужен штатный откат на стандартный поиск Nautilus (FTP, WebDAV, нет утилит).
+ */
 gboolean nautilus_search_ripgrep_start (NautilusSearchProvider *provider,
                                         GFile                  *toplevel,
                                         NautilusQuery          *query);
-
-/* Проверяет флаг [Remote] -> search_with_ripgrep в tweaks-config.ini */
-gboolean nautilus_search_ripgrep_is_remote_enabled (void);
 
 G_END_DECLS

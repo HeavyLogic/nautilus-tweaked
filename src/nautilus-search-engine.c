@@ -10,7 +10,6 @@
 #define G_LOG_DOMAIN "nautilus-search"
 
 #include <config.h>
-#include "tweaks/utils/tweaks-config.h"
 #include "tweaks/utils/tweaks-remote.h"
 #include "tweaks/modules/tweaks-search.h"
 #include "nautilus-search-engine.h"
@@ -115,26 +114,26 @@ search_engine_start_real (NautilusSearchEngine *self)
      */
     gboolean is_real_local = (location != NULL && g_file_is_native (location) && !is_ssh);
 
-    g_autoptr (TweaksConfig) config = tweaks_config_load ();
-    gboolean is_ssh_rg = (is_ssh && config->search_with_ripgrep);
-
     if (is_recent)
     {
         /* Специальный поиск в Недавних */
         search_engine_start_provider (self->recent, self);
     }
-    else if (is_real_local || is_ssh_rg)
+    else if (is_real_local || is_ssh)
     {
         /*
-         * НАШ РЕЖИМ (Локальный SSD или SSH-сервер с включенным ripgrep):
-         * Запускаем ИСКЛЮЧИТЕЛЬНО simple (fd + ripgrep).
+         * НАШ РЕЖИМ (Локальный SSD или любой SSH-сервер):
+         * Запускаем ИСКЛЮЧИТЕЛЬНО simple (куда встроен наш fd + ripgrep акселератор).
          * Блокируем системный localsearch и model, чтобы не тормозить.
+         * 
+         * Если на SSH-сервере не окажется fd/rg, simple внутри себя сам 
+         * откатится на штатную рекурсию (nautilus_iterate_directory_recursive).
          */
         search_engine_start_provider (self->simple, self);
     }
     else
     {
-        /* Fallback: Google Drive, SMB, MTP, FTP или SSH с выключенным ripgrep */
+        /* Медленные внешние протоколы: Google Drive, SMB, MTP, FTP */
         search_engine_start_provider (self->localsearch, self);
         search_engine_start_provider (self->model, self);
         search_engine_start_provider (self->simple, self);
