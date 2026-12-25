@@ -117,12 +117,13 @@ typedef struct {
     GSubprocess          *proc;
     NautilusProgressInfo *progress;
     GCancellable         *cancellable;
+    gulong                cancel_handler_id;
     GDataInputStream     *data_stream;
     int                   last_pct;
     gint64                start_time;
     gint64                last_ui_update_time;
 
-    /* Данные задачи, переданные из закрытого диалога */
+    /* Данные задачи из диалога */
     GFile        *dest_loc;
     gchar        *dest_path;
     gchar        *dest_host;
@@ -142,6 +143,14 @@ rsync_job_free (RsyncJob *job)
 {
     if (!job)
         return;
+
+    if (job->cancellable && job->cancel_handler_id > 0)
+    {
+        g_cancellable_disconnect (job->cancellable, job->cancel_handler_id);
+        job->cancel_handler_id = 0;
+    }
+
+    g_clear_object (&job->cancellable);
     g_clear_object (&job->data_stream);
     g_clear_object (&job->progress);
     g_clear_object (&job->proc);
@@ -150,8 +159,24 @@ rsync_job_free (RsyncJob *job)
     g_free (job->dest_host);
     g_free (job->src_host);
     g_list_free_full (job->src_paths, g_free);
-    tweaks_config_free (job->cfg);
+    g_clear_pointer (&job->cfg, tweaks_config_free);
     g_free (job);
+}
+
+static void
+fail_job (RsyncJob *job, const gchar *error_message)
+{
+    log_debug ("[RSYNC ERROR] %s", error_message);
+    if (job->progress)
+        nautilus_progress_info_finish (job->progress);
+
+    const gchar *notify_argv[] = {
+        "notify-send", "-u", "critical", "-i", "dialog-error",
+        _("Rsync Error"), error_message, NULL
+    };
+    g_spawn_async (NULL, (gchar **) notify_argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+
+    rsync_job_free (job);
 }
 
 static void
@@ -166,18 +191,57 @@ on_sync_cancelled (GCancellable *cancellable, gpointer user_data)
 static void read_rsync_stdout (RsyncJob *job);
 
 static void
+on_rsync_process_wait_finished (GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    RsyncJob *job = (RsyncJob *) user_data;
+    g_autoptr (GError) err = NULL;
+
+    g_subprocess_wait_finish (job->proc, res, &err);
+
+    /* Корректное получение кода выхода без GLib critical при убийстве сигналом */
+    gint exit_code = g_subprocess_get_if_exited (job->proc)
+                     ? g_subprocess_get_exit_status (job->proc) : -1;
+    gboolean success = g_subprocess_get_successful (job->proc);
+    gint64 elapsed = (g_get_monotonic_time () - job->start_time) / G_USEC_PER_SEC;
+
+    log_debug ("[RSYNC FINISH] Exit code: %d, success: %d, elapsed: %ld s", exit_code, success, (long) elapsed);
+
+    if (g_cancellable_is_cancelled (job->cancellable))
+    {
+        log_debug ("[RSYNC FINISH] Operation was cancelled by user");
+        nautilus_progress_info_finish (job->progress);
+        rsync_job_free (job);
+    }
+    else if (success)
+    {
+        nautilus_progress_info_set_progress (job->progress, 1.0, 1.0);
+        nautilus_progress_info_finish (job->progress);
+        rsync_job_free (job);
+    }
+    else
+    {
+        fail_job (job, _("Transfer failed. Check logs for details."));
+    }
+}
+
+static void
 on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
 {
     RsyncJob *job = (RsyncJob *) user_data;
     gsize length = 0;
     g_autoptr (GError) err = NULL;
 
-    gchar *line = g_data_input_stream_read_line_finish_utf8 (job->data_stream, res, &length, &err);
+    /* Читаем без принудительной валидации UTF-8, чтобы не спотыкаться на произвольных байтах */
+    gchar *line = g_data_input_stream_read_line_finish (job->data_stream, res, &length, &err);
 
     if (line)
     {
         gchar *trimmed = g_strstrip (line);
         gint64 now = g_get_monotonic_time ();
+
+        /* Логируем ошибки и служебный вывод rsync (всё, где нет знака %) */
+        if (*trimmed && !strchr (trimmed, '%'))
+            log_debug ("[RSYNC OUT] %s", trimmed);
 
         if (strlen (trimmed) > 0 && (now - job->last_ui_update_time >= 150 * 1000))
         {
@@ -241,17 +305,8 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
     }
     else
     {
-        g_subprocess_wait (job->proc, NULL, NULL);
-
-        gint exit_code = g_subprocess_get_exit_status (job->proc);
-        gint64 elapsed = (g_get_monotonic_time () - job->start_time) / G_USEC_PER_SEC;
-
-        log_debug ("[RSYNC FINISH] Exit code: %d, elapsed: %ld s", exit_code, (long) elapsed);
-
-        nautilus_progress_info_set_progress (job->progress, 1.0, 1.0);
-        nautilus_progress_info_finish (job->progress);
-
-        rsync_job_free (job);
+        /* EOF на потоке вывода — ожидаем выхода процесса */
+        g_subprocess_wait_async (job->proc, NULL, on_rsync_process_wait_finished, job);
     }
 }
 
@@ -261,19 +316,42 @@ read_rsync_stdout (RsyncJob *job)
     g_data_input_stream_read_line_async (
         job->data_stream,
         G_PRIORITY_DEFAULT,
-        job->cancellable,
+        NULL,
         on_stdout_data_read,
         job
     );
 }
 
 /* -------------------------------------------------------------------------- */
-/* Асинхронный запуск rsync после получения прав                              */
+/* Асинхронный запуск rsync                                                   */
 /* -------------------------------------------------------------------------- */
+
+static gchar *
+build_quoted_command_string (GPtrArray *args)
+{
+    GString *cmd = g_string_new (NULL);
+    for (guint i = 0; i < args->len; i++)
+    {
+        const gchar *token = (const gchar *) g_ptr_array_index (args, i);
+        g_autofree gchar *quoted_tok = g_shell_quote (token);
+        if (i > 0)
+            g_string_append_c (cmd, ' ');
+        g_string_append (cmd, quoted_tok);
+    }
+    return g_string_free (cmd, FALSE);
+}
 
 static void
 launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_user, const gchar *target_group)
 {
+    if (g_cancellable_is_cancelled (job->cancellable))
+    {
+        log_debug ("[RSYNC CANCEL] Cancelled before launching rsync");
+        nautilus_progress_info_finish (job->progress);
+        rsync_job_free (job);
+        return;
+    }
+
     GPtrArray *args = g_ptr_array_new_with_free_func (g_free);
     g_ptr_array_add (args, g_strdup ("rsync"));
 
@@ -295,7 +373,7 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
     g_ptr_array_add (args, g_strdup ("--outbuf=N"));
     g_ptr_array_add (args, g_strdup ("--info=progress2"));
 
-    if (job->cfg->rsync_no_inc_recursive)
+    if (job->cfg && job->cfg->rsync_no_inc_recursive)
         g_ptr_array_add (args, g_strdup ("--no-inc-recursive"));
 
     if (job->update)
@@ -308,10 +386,10 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
     if (job->partial)
         g_ptr_array_add (args, g_strdup ("--partial"));
 
-    if (is_network && job->cfg->rsync_compress_remote)
+    if (is_network && job->cfg && job->cfg->rsync_compress_remote)
         g_ptr_array_add (args, g_strdup ("-z"));
 
-    if (job->exclude && job->cfg->rsync_exclude)
+    if (job->exclude && job->cfg && job->cfg->rsync_exclude)
     {
         for (int i = 0; job->cfg->rsync_exclude[i] != NULL; i++)
         {
@@ -325,41 +403,50 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
         mode_t file_mode = target_mode & ~07111;
         g_ptr_array_add (args, g_strdup_printf ("--chmod=D%04o,F%04o", (guint) target_mode, (guint) file_mode));
 
-        if (target_user && target_group && (job->dest_host != NULL || getuid () == 0))
+        /* chown добавляем только если на целевой стороне мы root */
+        gboolean can_chown = FALSE;
+        if (job->dest_host)
+        {
+            TweaksRemoteServer *target_check = tweaks_remote_get_server_by_name (job->dest_host);
+            if (target_check)
+            {
+                can_chown = (g_strcmp0 (target_check->user, "root") == 0);
+                tweaks_remote_server_free (target_check);
+            }
+        }
+        else
+        {
+            can_chown = (getuid () == 0);
+        }
+
+        if (target_user && target_group && can_chown)
             g_ptr_array_add (args, g_strdup_printf ("--chown=%s:%s", target_user, target_group));
     }
 
     g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE
     );
     g_autoptr (GError) spawn_err = NULL;
 
     if (is_same_server)
     {
-        /* СЦЕНАРИЙ 4: Внутри одного сервера */
+        /* СЦЕНАРИЙ 4: Внутри одного сервера (с флагом -tt для надёжной отмены процессов) */
         for (GList *l = job->src_paths; l != NULL; l = l->next)
             g_ptr_array_add (args, g_strdup ((const gchar *) l->data));
 
         g_ptr_array_add (args, g_strdup_printf ("%s/", job->dest_path));
 
-        GString *remote_cmd = g_string_new (NULL);
-        for (guint i = 0; i < args->len; i++)
-        {
-            const gchar *token = (const gchar *) g_ptr_array_index (args, i);
-            g_autofree gchar *quoted_tok = g_shell_quote (token);
-            if (i > 0)
-                g_string_append_c (remote_cmd, ' ');
-            g_string_append (remote_cmd, quoted_tok);
-        }
+        g_autofree gchar *remote_cmd = build_quoted_command_string (args);
 
         GPtrArray *ssh_args = g_ptr_array_new_with_free_func (g_free);
         g_ptr_array_add (ssh_args, g_strdup ("ssh"));
+        g_ptr_array_add (ssh_args, g_strdup ("-tt"));
         g_ptr_array_add (ssh_args, g_strdup ("-o"));
         g_ptr_array_add (ssh_args, g_strdup ("BatchMode=yes"));
         g_ptr_array_add (ssh_args, g_strdup ("-o"));
         g_ptr_array_add (ssh_args, g_strdup ("StrictHostKeyChecking=accept-new"));
         g_ptr_array_add (ssh_args, g_strdup (job->dest_host));
-        g_ptr_array_add (ssh_args, g_string_free (remote_cmd, FALSE));
+        g_ptr_array_add (ssh_args, g_steal_pointer (&remote_cmd));
         g_ptr_array_add (ssh_args, NULL);
 
         g_autofree gchar *full_ssh_cmd = g_strjoinv (" ", (gchar **) ssh_args->pdata);
@@ -370,17 +457,16 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
     }
     else if (is_cross_server)
     {
-        /* СЦЕНАРИЙ 5: С сервера А на сервер Б */
+        /* СЦЕНАРИЙ 5: С сервера А на сервер Б (с флагом -tt для отмены и -A для ключей) */
         TweaksRemoteServer *target_srv = tweaks_remote_get_server_by_name (job->dest_host);
         if (!target_srv)
         {
-            log_debug ("[RSYNC ERROR] Target server '%s' not found", job->dest_host);
             g_ptr_array_free (args, TRUE);
-            nautilus_progress_info_finish (job->progress);
-            rsync_job_free (job);
+            fail_job (job, _("Target server not found in configuration"));
             return;
         }
 
+        /* Внутренний транспорт rsync (тут -tt категорически нельзя) */
         if (target_srv->port > 0 && target_srv->port != 22)
         {
             g_ptr_array_add (args, g_strdup ("-e"));
@@ -398,25 +484,19 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
         g_ptr_array_add (args, g_strdup_printf ("%s@%s:%s/", target_srv->user, target_srv->host, job->dest_path));
         tweaks_remote_server_free (target_srv);
 
-        GString *remote_cmd = g_string_new (NULL);
-        for (guint i = 0; i < args->len; i++)
-        {
-            const gchar *token = (const gchar *) g_ptr_array_index (args, i);
-            g_autofree gchar *quoted_tok = g_shell_quote (token);
-            if (i > 0)
-                g_string_append_c (remote_cmd, ' ');
-            g_string_append (remote_cmd, quoted_tok);
-        }
+        g_autofree gchar *remote_cmd = build_quoted_command_string (args);
 
+        /* Внешний лаунчер SSH с PTY (-tt) */
         GPtrArray *ssh_args = g_ptr_array_new_with_free_func (g_free);
         g_ptr_array_add (ssh_args, g_strdup ("ssh"));
+        g_ptr_array_add (ssh_args, g_strdup ("-tt"));
         g_ptr_array_add (ssh_args, g_strdup ("-A"));
         g_ptr_array_add (ssh_args, g_strdup ("-o"));
         g_ptr_array_add (ssh_args, g_strdup ("BatchMode=yes"));
         g_ptr_array_add (ssh_args, g_strdup ("-o"));
         g_ptr_array_add (ssh_args, g_strdup ("StrictHostKeyChecking=accept-new"));
         g_ptr_array_add (ssh_args, g_strdup (job->src_host));
-        g_ptr_array_add (ssh_args, g_string_free (remote_cmd, FALSE));
+        g_ptr_array_add (ssh_args, g_steal_pointer (&remote_cmd));
         g_ptr_array_add (ssh_args, NULL);
 
         g_autofree gchar *full_ssh_cmd = g_strjoinv (" ", (gchar **) ssh_args->pdata);
@@ -454,9 +534,7 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
 
     if (!job->proc)
     {
-        log_debug ("[RSYNC ERROR] Failed to spawn process: %s", spawn_err ? spawn_err->message : "unknown");
-        nautilus_progress_info_finish (job->progress);
-        rsync_job_free (job);
+        fail_job (job, spawn_err ? spawn_err->message : _("Failed to spawn rsync process"));
         return;
     }
 
@@ -479,11 +557,26 @@ on_remote_stat_finished (GObject *source, GAsyncResult *res, gpointer user_data)
 
     g_subprocess_communicate_utf8_finish (proc, res, &out, NULL, &err);
 
+    if (g_cancellable_is_cancelled (job->cancellable))
+    {
+        g_subprocess_force_exit (proc);
+        log_debug ("[RSYNC CANCEL] Cancelled during remote stat");
+        nautilus_progress_info_finish (job->progress);
+        rsync_job_free (job);
+        return;
+    }
+
+    if (err != NULL || !g_subprocess_get_successful (proc))
+    {
+        fail_job (job, _("Could not read remote folder permissions via SSH"));
+        return;
+    }
+
     mode_t target_mode = 0755;
     g_autofree gchar *target_user = NULL;
     g_autofree gchar *target_group = NULL;
 
-    if (!err && out)
+    if (out)
     {
         gchar **toks = g_strsplit (g_strstrip (out), ":", 3);
         if (toks[0] && toks[1] && toks[2])
@@ -501,20 +594,18 @@ on_remote_stat_finished (GObject *source, GAsyncResult *res, gpointer user_data)
 static void
 start_rsync_pipeline (RsyncJob *job)
 {
-    /* СРАЗУ стартуем индикатор в сайдбаре: 0% и Preparing... */
     nautilus_progress_info_set_destination (job->progress, job->dest_loc);
     nautilus_progress_info_set_status (job->progress, _("Copying files with rsync"), _("Syncing"));
     nautilus_progress_info_set_progress (job->progress, 0.0, 1.0);
     nautilus_progress_info_set_details (job->progress, _("Preparing..."));
     nautilus_progress_info_start (job->progress);
 
-    g_cancellable_connect (job->cancellable, G_CALLBACK (on_sync_cancelled), job, NULL);
+    job->cancel_handler_id = g_cancellable_connect (job->cancellable, G_CALLBACK (on_sync_cancelled), job, NULL);
 
     if (job->inherit_perms)
     {
         if (job->dest_host)
         {
-            /* АСИНХРОННЫЙ stat по SSH: UI закрыт, ничего не подвисает */
             g_autofree gchar *quoted_dest = g_shell_quote (job->dest_path);
             g_autofree gchar *cmd = g_strdup_printf ("stat -c '%%a:%%U:%%G' %s 2>/dev/null", quoted_dest);
             g_autoptr (GError) err = NULL;
@@ -533,15 +624,12 @@ start_rsync_pipeline (RsyncJob *job)
             }
             else
             {
-                log_debug ("[RSYNC ERROR] Failed to spawn stat SSH process: %s", err ? err->message : "unknown");
-                nautilus_progress_info_finish (job->progress);
-                rsync_job_free (job);
+                fail_job (job, _("Failed to spawn SSH process for destination stat"));
                 return;
             }
         }
         else
         {
-            /* Локальный stat: мгновенно (0.01 мс) */
             struct stat st;
             mode_t target_mode = 0755;
             g_autofree gchar *target_user = NULL;
@@ -576,16 +664,27 @@ typedef struct {
     TweaksConfig *cfg;
 
     GtkWidget *chk_inherit_perms;
-
-    /* Взаимоисключающие опции перезаписи (Radio group) */
     GtkWidget *radio_overwrite;
     GtkWidget *radio_update;
     GtkWidget *radio_ignore;
-
     GtkWidget *chk_delete;
     GtkWidget *chk_partial;
     GtkWidget *chk_exclude;
 } RsyncDialogWidgets;
+
+static void
+on_dialog_destroy (GtkWidget *dialog, gpointer user_data)
+{
+    RsyncDialogWidgets *w = (RsyncDialogWidgets *) user_data;
+    if (!w)
+        return;
+
+    g_clear_object (&w->dest_loc);
+    g_free (w->dest_path);
+    g_free (w->dest_host);
+    g_clear_pointer (&w->cfg, tweaks_config_free);
+    g_free (w);
+}
 
 static void
 on_paste_confirm_clicked (GtkButton *btn, gpointer user_data)
@@ -602,8 +701,7 @@ on_paste_confirm_clicked (GtkButton *btn, gpointer user_data)
     job->dest_host = g_strdup (w->dest_host);
     job->src_host = g_strdup (g_clipboard.remote_host);
 
-    job->cfg = w->cfg;
-    w->cfg = NULL;
+    job->cfg = g_steal_pointer (&w->cfg);
 
     for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
         job->src_paths = g_list_append (job->src_paths, g_strdup ((const gchar *) l->data));
@@ -615,10 +713,7 @@ on_paste_confirm_clicked (GtkButton *btn, gpointer user_data)
     job->partial = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_partial));
     job->exclude = (w->chk_exclude != NULL) && gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_exclude));
 
-    /* Мгновенно закрываем окно без задержки (0 мс) */
     gtk_window_destroy (GTK_WINDOW (w->dialog));
-
-    /* Запускаем конвейер в фоне */
     start_rsync_pipeline (job);
 }
 
@@ -712,7 +807,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_box_append (GTK_BOX (box), w->chk_partial);
 
     /* 3. Галочка Exclude с подсказкой шаблонов из конфига */
-    if (w->cfg->rsync_exclude && w->cfg->rsync_exclude[0] != NULL)
+    if (w->cfg && w->cfg->rsync_exclude && w->cfg->rsync_exclude[0] != NULL)
     {
         GString *patterns = g_string_new (NULL);
         for (int i = 0; w->cfg->rsync_exclude[i] != NULL; i++)
@@ -751,12 +846,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_box_append (GTK_BOX (btn_box), btn_paste);
     gtk_box_append (GTK_BOX (box), btn_box);
 
-    /* Очистка ресурсов диалога */
-    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_object_unref), w->dest_loc);
-    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_path);
-    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_host);
-    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (tweaks_config_free), w->cfg);
-    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w);
+    g_signal_connect (w->dialog, "destroy", G_CALLBACK (on_dialog_destroy), w);
 
     gtk_window_present (GTK_WINDOW (w->dialog));
 }
