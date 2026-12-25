@@ -470,12 +470,12 @@ launch_rsync_subprocess (RsyncJob *job, mode_t target_mode, const gchar *target_
         if (target_srv->port > 0 && target_srv->port != 22)
         {
             g_ptr_array_add (args, g_strdup ("-e"));
-            g_ptr_array_add (args, g_strdup_printf ("ssh -p %u -o StrictHostKeyChecking=accept-new", target_srv->port));
+            g_ptr_array_add (args, g_strdup_printf ("ssh -p %u -o BatchMode=yes -o StrictHostKeyChecking=accept-new", target_srv->port));
         }
         else
         {
             g_ptr_array_add (args, g_strdup ("-e"));
-            g_ptr_array_add (args, g_strdup ("ssh -o StrictHostKeyChecking=accept-new"));
+            g_ptr_array_add (args, g_strdup ("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"));
         }
 
         for (GList *l = job->src_paths; l != NULL; l = l->next)
