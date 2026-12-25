@@ -4,6 +4,7 @@
 #include <glib/gi18n.h>
 
 #include "tweaks-rsync.h"
+#include "../utils/tweaks-config.h"
 #include "../utils/tweaks-remote.h"
 #include "../utils/tweaks-log.h"
 #include "nautilus-progress-info.h"
@@ -192,19 +193,18 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
 
                 if (pct >= 0 && pct <= 100)
                 {
-                    /* ФИЛЬТР МОНОТОННОСТИ: процент никогда не пятится назад */
-                    if (pct > job->last_pct)
+                    /* ЧЕСТНЫЙ ПРОГРЕСС: обновляем значение всегда, без искусственных зависаний */
+                    if (pct != job->last_pct)
                     {
                         job->last_pct = pct;
                         nautilus_progress_info_set_progress (job->progress, (double) pct / 100.0, 1.0);
                     }
 
-                    /* Детали со скоростью обновляем всегда */
                     job->last_ui_update_time = now;
                     if (strlen (details) > 0)
                         nautilus_progress_info_set_details (job->progress, details);
 
-                    log_debug ("[RSYNC] %d%% %s", job->last_pct, details);
+                    log_debug ("[RSYNC] %d%% %s", pct, details);
                 }
             }
         }
@@ -264,6 +264,7 @@ typedef struct {
 static void
 execute_rsync_transfer (RsyncDialogWidgets *w)
 {
+    TweaksConfig *cfg = tweaks_config_load ();
     GPtrArray *args = g_ptr_array_new_with_free_func (g_free);
     g_ptr_array_add (args, g_strdup ("rsync"));
 
@@ -281,6 +282,22 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     g_ptr_array_add (args, g_strdup ("--outbuf=N"));
     g_ptr_array_add (args, g_strdup ("--info=progress2"));
+
+    /* Точный подсчёт размера (если включено в конфиге) */
+    if (cfg->rsync_no_inc_recursive)
+        g_ptr_array_add (args, g_strdup ("--no-inc-recursive"));
+
+    /* Исключения из конфига */
+    if (cfg->rsync_exclude)
+    {
+        for (int i = 0; cfg->rsync_exclude[i] != NULL; i++)
+        {
+            if (strlen (cfg->rsync_exclude[i]) > 0)
+                g_ptr_array_add (args, g_strdup_printf ("--exclude=%s", cfg->rsync_exclude[i]));
+        }
+    }
+
+    tweaks_config_free (cfg);
 
     /* TEST: ограничение скорости */
     /*g_ptr_array_add (args, g_strdup ("--bwlimit=50M"));*/

@@ -113,6 +113,11 @@ static const gchar default_config_content[] =
     "remote_dirs = /mnt/Remote\n\n"
     "# Emblem for mounted directories\n"
     "emblem = globe\n\n"
+    "# Pre-calculate total size for accurate rsync progress (true / false)\n"
+    "rsync_no_inc_recursive = true\n\n"
+    "# Exclude directories and patterns from rsync\n"
+    "rsync_exclude[] = \".git\"\n"
+    "rsync_exclude[] = \".vscode\"\n\n"
     "[Debug]\n"
     "debug = false\n";
 
@@ -202,6 +207,7 @@ tweaks_config_load (void)
     config->emblem              = g_strdup ("globe");
     config->remote_dirs         = g_strsplit ("/mnt/Remote", ",", -1);
     config->debug               = FALSE;
+    config->rsync_no_inc_recursive = TRUE;
 
     /* Правильный путь: ~/.config/nautilus/tweaks-config.ini */
     const gchar *config_dir = g_get_user_config_dir ();
@@ -214,6 +220,7 @@ tweaks_config_load (void)
     {
         config->blacklist = parse_ini_array_from_content (contents, "General", "blacklist");
         config->content_blacklist = parse_ini_array_from_content (contents, "General", "content_blacklist");
+        config->rsync_exclude = parse_ini_array_from_content (contents, "General", "rsync_exclude");
         g_free (contents);
     }
 
@@ -256,6 +263,10 @@ tweaks_config_load (void)
         val = g_key_file_get_string (keyfile, "Remote", "sftp_backend", NULL);
         if (val && strlen (g_strstrip (val)) > 0) { g_free (config->sftp_backend); config->sftp_backend = val; } else { g_free (val); }
 
+        b = g_key_file_get_boolean (keyfile, "Remote", "rsync_no_inc_recursive", &err);
+        if (!err) config->rsync_no_inc_recursive = b;
+        g_clear_error (&err);
+
         gchar *rd = g_key_file_get_string (keyfile, "Remote", "remote_dirs", NULL);
         if (rd && strlen (g_strstrip (rd)) > 0)
         {
@@ -294,5 +305,6 @@ tweaks_config_free (TweaksConfig *config)
     g_free (config->sftp_backend);
     g_free (config->emblem);
     g_strfreev (config->remote_dirs);
+    g_strfreev (config->rsync_exclude);
     g_free (config);
 }
