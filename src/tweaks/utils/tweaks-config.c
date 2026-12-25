@@ -33,8 +33,6 @@ static const gchar default_config_content[] =
     "shorten_home = true\n\n"
     "# Resolve symlinks to the real target file path (true / false)\n"
     "resolve_symlinks = true\n\n"
-    "# Resolve paths on mounted remote servers to real remote server paths (true / false)\n"
-    "resolve_remotes = true\n\n"
     "# Mode for editing files as root: \"tui\" (terminal editor) or \"admin\" (GUI editor via admin://)\n"
     "root_editor_mode = tui\n\n"
     "# Command template for editing files as root in TUI mode (%f will be replaced by quoted path)\n"
@@ -107,6 +105,8 @@ static const gchar default_config_content[] =
     "content_blacklist[] = \"!*.sqlite*\"\n"
     "content_blacklist[] = \"!*.db\"\n\n"
     "[Remote]\n"
+    "# Resolve paths on mounted remote servers to real remote server paths (true / false)\n"
+    "resolve_remotes = true\n\n"
     "# SFTP backend: \"gvfs\" or \"sshfs\"\n"
     "sftp_backend = gvfs\n\n"
     "# Allowed directories for sshfs\n"
@@ -220,7 +220,7 @@ tweaks_config_load (void)
     {
         config->blacklist = parse_ini_array_from_content (contents, "General", "blacklist");
         config->content_blacklist = parse_ini_array_from_content (contents, "General", "content_blacklist");
-        config->rsync_exclude = parse_ini_array_from_content (contents, "General", "rsync_exclude");
+        config->rsync_exclude = parse_ini_array_from_content (contents, "Remote", "rsync_exclude");
         g_free (contents);
     }
 
@@ -247,7 +247,7 @@ tweaks_config_load (void)
         if (!err) config->resolve_symlinks = b;
         g_clear_error (&err);
 
-        b = g_key_file_get_boolean (keyfile, "General", "resolve_remotes", &err);
+        b = g_key_file_get_boolean (keyfile, "Remote", "resolve_remotes", &err);
         if (!err) config->resolve_remotes = b;
         g_clear_error (&err);
 

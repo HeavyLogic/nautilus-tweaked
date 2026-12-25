@@ -7158,8 +7158,8 @@ msgstr "Наследовать права целевой папки"
 msgid "Overwrite only if source is newer (-u)"
 msgstr "Перезаписывать только если исходный файл новее (-u)"
 
-msgid "Skip already existing files (--ignore-existing)"
-msgstr "Пропускать уже существующие файлы (--ignore-existing)"
+msgid "Skip existing files (--ignore-existing)"
+msgstr "Пропускать существующие файлы (--ignore-existing)"
 
 msgid "Mirror target (delete files removed from source)"
 msgstr "Зеркалировать (удалять файлы, которых нет в источнике)"
@@ -7169,3 +7169,9 @@ msgstr "Докачивать частично переданные файлы (-
 
 msgid "Compress data during network transfer (-z)"
 msgstr "Сжимать данные при сетевой передаче (-z)"
+
+msgid "Overwrite if modified"
+msgstr "Заменять изменённые файлы"
+
+msgid "Exclude patterns (%s)"
+msgstr "Исключать шаблоны (%s)"

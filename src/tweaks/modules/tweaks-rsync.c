@@ -1,11 +1,9 @@
-#define G_LOG_DOMAIN "tweaks-rsync"
-
 #include <config.h>
 #include <glib/gi18n.h>
 
 #include "tweaks-rsync.h"
-#include "../utils/tweaks-config.h"
 #include "../utils/tweaks-remote.h"
+#include "../utils/tweaks-config.h"
 #include "../utils/tweaks-log.h"
 #include "nautilus-progress-info.h"
 
@@ -122,7 +120,7 @@ typedef struct {
     GDataInputStream     *data_stream;
     int                   last_pct;
     gint64                start_time;
-    gint64                last_ui_update_time; /* Троттлинг: замер времени */
+    gint64                last_ui_update_time;
 } RsyncJob;
 
 static void
@@ -149,7 +147,7 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
         gchar *trimmed = g_strstrip (line);
         gint64 now = g_get_monotonic_time ();
 
-        /* ТРОТТЛИНГ: не чаще чем раз в 150 мс */
+        /* Троттлинг: обновляем UI не чаще чем раз в 150 мс */
         if (strlen (trimmed) > 0 && (now - job->last_ui_update_time >= 150 * 1000))
         {
             char *pct_ptr = strchr (trimmed, '%');
@@ -193,7 +191,7 @@ on_stdout_data_read (GObject *source, GAsyncResult *res, gpointer user_data)
 
                 if (pct >= 0 && pct <= 100)
                 {
-                    /* ЧЕСТНЫЙ ПРОГРЕСС: обновляем значение всегда, без искусственных зависаний */
+                    /* Честный прогресс: обновляем процент даже при откате назад */
                     if (pct != job->last_pct)
                     {
                         job->last_pct = pct;
@@ -248,32 +246,38 @@ read_rsync_stdout (RsyncJob *job)
 /* -------------------------------------------------------------------------- */
 
 typedef struct {
-    GtkWidget *dialog;
-    GFile     *dest_loc;
-    gchar     *dest_path;
-    gchar     *dest_host;
+    GtkWidget    *dialog;
+    GFile        *dest_loc;
+    gchar        *dest_path;
+    gchar        *dest_host;
+    TweaksConfig *cfg;
 
     GtkWidget *chk_inherit_perms;
-    GtkWidget *chk_update;
-    GtkWidget *chk_ignore_existing;
+
+    /* Взаимоисключающие опции перезаписи (Radio group) */
+    GtkWidget *radio_overwrite;
+    GtkWidget *radio_update;
+    GtkWidget *radio_ignore;
+
     GtkWidget *chk_delete;
     GtkWidget *chk_partial;
     GtkWidget *chk_compress;
+    GtkWidget *chk_exclude;
 } RsyncDialogWidgets;
 
 static void
 execute_rsync_transfer (RsyncDialogWidgets *w)
 {
-    TweaksConfig *cfg = tweaks_config_load ();
     GPtrArray *args = g_ptr_array_new_with_free_func (g_free);
     g_ptr_array_add (args, g_strdup ("rsync"));
 
     gboolean inherit_perms = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_inherit_perms));
-    gboolean update = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_update));
-    gboolean ignore_existing = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_ignore_existing));
+    gboolean update = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->radio_update));
+    gboolean ignore_existing = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->radio_ignore));
     gboolean delete_extra = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_delete));
     gboolean partial = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_partial));
     gboolean compress = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_compress));
+    gboolean exclude = (w->chk_exclude != NULL) && gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_exclude));
 
     if (inherit_perms)
         g_ptr_array_add (args, g_strdup ("-rlt"));
@@ -283,29 +287,15 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     g_ptr_array_add (args, g_strdup ("--outbuf=N"));
     g_ptr_array_add (args, g_strdup ("--info=progress2"));
 
-    /* Точный подсчёт размера (если включено в конфиге) */
-    if (cfg->rsync_no_inc_recursive)
+    if (w->cfg->rsync_no_inc_recursive)
         g_ptr_array_add (args, g_strdup ("--no-inc-recursive"));
 
-    /* Исключения из конфига */
-    if (cfg->rsync_exclude)
-    {
-        for (int i = 0; cfg->rsync_exclude[i] != NULL; i++)
-        {
-            if (strlen (cfg->rsync_exclude[i]) > 0)
-                g_ptr_array_add (args, g_strdup_printf ("--exclude=%s", cfg->rsync_exclude[i]));
-        }
-    }
-
-    tweaks_config_free (cfg);
-
-    /* TEST: ограничение скорости */
-    /*g_ptr_array_add (args, g_strdup ("--bwlimit=50M"));*/
-
+    /* Взаимоисключающий режим конфликтов файлов */
     if (update)
         g_ptr_array_add (args, g_strdup ("-u"));
-    if (ignore_existing)
+    else if (ignore_existing)
         g_ptr_array_add (args, g_strdup ("--ignore-existing"));
+
     if (delete_extra)
         g_ptr_array_add (args, g_strdup ("--delete"));
     if (partial)
@@ -313,6 +303,17 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     if (compress)
         g_ptr_array_add (args, g_strdup ("-z"));
 
+    /* Шаблоны исключений */
+    if (exclude && w->cfg->rsync_exclude)
+    {
+        for (int i = 0; w->cfg->rsync_exclude[i] != NULL; i++)
+        {
+            if (strlen (w->cfg->rsync_exclude[i]) > 0)
+                g_ptr_array_add (args, g_strdup_printf ("--exclude=%s", w->cfg->rsync_exclude[i]));
+        }
+    }
+
+    /* Наследование прав целевой папки */
     if (inherit_perms)
     {
         mode_t target_mode = 0755;
@@ -356,6 +357,7 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup_printf ("--chown=%s:%s", target_user, target_group));
     }
 
+    /* Источники */
     for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
     {
         const gchar *src_path = (const gchar *) l->data;
@@ -365,6 +367,7 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup (src_path));
     }
 
+    /* Приемник */
     if (w->dest_host)
         g_ptr_array_add (args, g_strdup_printf ("%s:%s/", w->dest_host, w->dest_path));
     else
@@ -372,7 +375,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     g_ptr_array_add (args, NULL);
 
-    /* Логируем полную команду перед запуском */
     g_autofree gchar *full_cmd = g_strjoinv (" ", (gchar **) args->pdata);
     log_debug ("[RSYNC EXEC] %s", full_cmd);
 
@@ -401,6 +403,7 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     nautilus_progress_info_set_progress (job->progress, 0.0, 1.0);
     nautilus_progress_info_set_details (job->progress, _("Preparing..."));
+
     nautilus_progress_info_start (job->progress);
 
     g_cancellable_connect (job->cancellable, G_CALLBACK (on_sync_cancelled), job->proc, NULL);
@@ -428,6 +431,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
 
     RsyncDialogWidgets *w = g_new0 (RsyncDialogWidgets, 1);
     w->dest_loc = g_object_ref (target_location);
+    w->cfg = tweaks_config_load ();
 
     TweaksMountInfo *dest_mount = tweaks_mount_info_get_for_location (target_location);
     if (dest_mount->mode == TWEAKS_FS_SSHFS && dest_mount->ssh_host)
@@ -448,13 +452,14 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
         gtk_window_set_modal (GTK_WINDOW (w->dialog), TRUE);
     }
 
-    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_start (box, 16);
     gtk_widget_set_margin_end (box, 16);
     gtk_widget_set_margin_top (box, 16);
     gtk_widget_set_margin_bottom (box, 16);
     gtk_window_set_child (GTK_WINDOW (w->dialog), box);
 
+    /* Заголовки путей */
     const gchar *first_src = (const gchar *) g_clipboard.paths->data;
     g_autofree gchar *from_str = g_strdup_printf (_("From: %s%s%s"),
         g_clipboard.remote_host ? g_clipboard.remote_host : "",
@@ -480,15 +485,25 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
 
     gtk_box_append (GTK_BOX (box), gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
 
+    /* 1. Блок взаимоисключающего разрешения конфликтов (Radio Group) */
+    w->radio_overwrite = gtk_check_button_new_with_label (_("Overwrite if modified"));
+    w->radio_update    = gtk_check_button_new_with_label (_("Overwrite only if source is newer (-u)"));
+    w->radio_ignore    = gtk_check_button_new_with_label (_("Skip existing files (--ignore-existing)"));
+
+    gtk_check_button_set_group (GTK_CHECK_BUTTON (w->radio_update), GTK_CHECK_BUTTON (w->radio_overwrite));
+    gtk_check_button_set_group (GTK_CHECK_BUTTON (w->radio_ignore), GTK_CHECK_BUTTON (w->radio_overwrite));
+    gtk_check_button_set_active (GTK_CHECK_BUTTON (w->radio_overwrite), TRUE);
+
+    gtk_box_append (GTK_BOX (box), w->radio_overwrite);
+    gtk_box_append (GTK_BOX (box), w->radio_update);
+    gtk_box_append (GTK_BOX (box), w->radio_ignore);
+
+    gtk_box_append (GTK_BOX (box), gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
+
+    /* 2. Дополнительные опции */
     w->chk_inherit_perms = gtk_check_button_new_with_label (_("Inherit target folder permissions"));
     gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_inherit_perms), TRUE);
     gtk_box_append (GTK_BOX (box), w->chk_inherit_perms);
-
-    w->chk_update = gtk_check_button_new_with_label (_("Overwrite only if source is newer (-u)"));
-    gtk_box_append (GTK_BOX (box), w->chk_update);
-
-    w->chk_ignore_existing = gtk_check_button_new_with_label (_("Skip already existing files (--ignore-existing)"));
-    gtk_box_append (GTK_BOX (box), w->chk_ignore_existing);
 
     w->chk_delete = gtk_check_button_new_with_label (_("Mirror target (delete files removed from source)"));
     gtk_box_append (GTK_BOX (box), w->chk_delete);
@@ -502,12 +517,37 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_compress), is_network);
     gtk_box_append (GTK_BOX (box), w->chk_compress);
 
+    /* 3. Галочка Exclude с подсказкой шаблонов из конфига */
+    if (w->cfg->rsync_exclude && w->cfg->rsync_exclude[0] != NULL)
+    {
+        GString *patterns = g_string_new (NULL);
+        for (int i = 0; w->cfg->rsync_exclude[i] != NULL; i++)
+        {
+            if (i > 0)
+                g_string_append (patterns, ", ");
+            g_string_append (patterns, w->cfg->rsync_exclude[i]);
+            if (patterns->len > 35)
+            {
+                g_string_append (patterns, "...");
+                break;
+            }
+        }
+
+        g_autofree gchar *exclude_lbl = g_strdup_printf (_("Exclude patterns (%s)"), patterns->str);
+        g_string_free (patterns, TRUE);
+
+        w->chk_exclude = gtk_check_button_new_with_label (exclude_lbl);
+        gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_exclude), TRUE);
+        gtk_box_append (GTK_BOX (box), w->chk_exclude);
+    }
+
+    /* Кнопки действий */
     GtkWidget *btn_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign (btn_box, GTK_ALIGN_END);
-    gtk_widget_set_margin_top (btn_box, 8);
+    gtk_widget_set_margin_top (btn_box, 6);
 
-    GtkWidget *btn_cancel = gtk_button_new_with_label (_("Cancel"));
-    GtkWidget *btn_paste  = gtk_button_new_with_label (_("_Paste"));
+    GtkWidget *btn_cancel = gtk_button_new_with_mnemonic (_("_Cancel"));
+    GtkWidget *btn_paste  = gtk_button_new_with_mnemonic (_("_Paste"));
     gtk_widget_add_css_class (btn_paste, "suggested-action");
 
     g_signal_connect_swapped (btn_cancel, "clicked", G_CALLBACK (gtk_window_destroy), w->dialog);
@@ -517,9 +557,11 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_box_append (GTK_BOX (btn_box), btn_paste);
     gtk_box_append (GTK_BOX (box), btn_box);
 
+    /* Очистка ресурсов при закрытии окна */
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_object_unref), w->dest_loc);
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_path);
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_host);
+    g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (tweaks_config_free), w->cfg);
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w);
 
     gtk_window_present (GTK_WINDOW (w->dialog));
