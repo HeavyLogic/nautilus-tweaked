@@ -357,37 +357,77 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup_printf ("--chown=%s:%s", target_user, target_group));
     }
 
+    gboolean is_same_server = (g_clipboard.remote_host != NULL &&
+                               w->dest_host != NULL &&
+                               g_strcmp0 (g_clipboard.remote_host, w->dest_host) == 0);
+
     /* Источники */
     for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
     {
         const gchar *src_path = (const gchar *) l->data;
-        if (g_clipboard.remote_host)
+        if (g_clipboard.remote_host && !is_same_server)
             g_ptr_array_add (args, g_strdup_printf ("%s:%s", g_clipboard.remote_host, src_path));
         else
             g_ptr_array_add (args, g_strdup (src_path));
     }
 
     /* Приемник */
-    if (w->dest_host)
+    if (w->dest_host && !is_same_server)
         g_ptr_array_add (args, g_strdup_printf ("%s:%s/", w->dest_host, w->dest_path));
     else
         g_ptr_array_add (args, g_strdup_printf ("%s/", w->dest_path));
-
-    g_ptr_array_add (args, NULL);
-
-    g_autofree gchar *full_cmd = g_strjoinv (" ", (gchar **) args->pdata);
-    log_debug ("[RSYNC EXEC] %s", full_cmd);
 
     g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
     );
     g_autoptr (GError) spawn_err = NULL;
-    GSubprocess *proc = g_subprocess_launcher_spawnv (launcher, (const gchar * const *) args->pdata, &spawn_err);
+    GSubprocess *proc = NULL;
+
+    if (is_same_server)
+    {
+        /* Кейс 4: Копирование внутри одного сервера — запускаем rsync через SSH на самом сервере */
+        GString *remote_cmd = g_string_new (NULL);
+        for (guint i = 0; i < args->len; i++)
+        {
+            const gchar *token = (const gchar *) g_ptr_array_index (args, i);
+            g_autofree gchar *quoted_tok = g_shell_quote (token);
+            if (i > 0)
+                g_string_append_c (remote_cmd, ' ');
+            g_string_append (remote_cmd, quoted_tok);
+        }
+
+        GPtrArray *ssh_args = g_ptr_array_new_with_free_func (g_free);
+        g_ptr_array_add (ssh_args, g_strdup ("ssh"));
+        g_ptr_array_add (ssh_args, g_strdup ("-o"));
+        g_ptr_array_add (ssh_args, g_strdup ("BatchMode=yes"));
+        g_ptr_array_add (ssh_args, g_strdup ("-o"));
+        g_ptr_array_add (ssh_args, g_strdup ("StrictHostKeyChecking=accept-new"));
+        g_ptr_array_add (ssh_args, g_strdup (w->dest_host));
+        g_ptr_array_add (ssh_args, g_string_free (remote_cmd, FALSE));
+        g_ptr_array_add (ssh_args, NULL);
+
+        g_autofree gchar *full_ssh_cmd = g_strjoinv (" ", (gchar **) ssh_args->pdata);
+        log_debug ("[RSYNC INTRA-SERVER EXEC] %s", full_ssh_cmd);
+
+        proc = g_subprocess_launcher_spawnv (launcher, (const gchar * const *) ssh_args->pdata, &spawn_err);
+        g_ptr_array_free (ssh_args, TRUE);
+    }
+    else
+    {
+        /* Кейсы 1-3: Локально или между ПК и сервером */
+        g_ptr_array_add (args, NULL);
+
+        g_autofree gchar *full_cmd = g_strjoinv (" ", (gchar **) args->pdata);
+        log_debug ("[RSYNC EXEC] %s", full_cmd);
+
+        proc = g_subprocess_launcher_spawnv (launcher, (const gchar * const *) args->pdata, &spawn_err);
+    }
+
     g_ptr_array_free (args, TRUE);
 
     if (!proc)
     {
-        log_debug ("[RSYNC ERROR] Failed to spawn rsync: %s", spawn_err->message);
+        log_debug ("[RSYNC ERROR] Failed to spawn process: %s", spawn_err->message);
         return;
     }
 
@@ -512,7 +552,12 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_partial), TRUE);
     gtk_box_append (GTK_BOX (box), w->chk_partial);
 
-    gboolean is_network = (g_clipboard.remote_host != NULL || w->dest_host != NULL);
+    /* Сетевое сжатие актуально только если данные реально текут по сети между разными машинами */
+    gboolean is_same_server = (g_clipboard.remote_host != NULL &&
+                               w->dest_host != NULL &&
+                               g_strcmp0 (g_clipboard.remote_host, w->dest_host) == 0);
+    gboolean is_network = (g_clipboard.remote_host != NULL || w->dest_host != NULL) && !is_same_server;
+
     w->chk_compress = gtk_check_button_new_with_label (_("Compress data during network transfer (-z)"));
     gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_compress), is_network);
     gtk_box_append (GTK_BOX (box), w->chk_compress);
