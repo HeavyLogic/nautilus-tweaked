@@ -1023,3 +1023,86 @@ tweaks_mount_info_get_for_location (GFile *location)
 
     return g_new0 (TweaksMountInfo, 1);
 }
+
+TweaksRemoteServer *
+tweaks_remote_get_server_by_name (const gchar *name)
+{
+    if (!name || strlen (name) == 0)
+        return NULL;
+
+    const gchar *home = g_get_home_dir ();
+    g_autofree gchar *ssh_cfg = g_build_filename (home, ".ssh", "config", NULL);
+    FILE *fp = fopen (ssh_cfg, "r");
+    if (!fp)
+        return NULL;
+
+    char line[1024];
+    gboolean in_target = FALSE;
+    TweaksRemoteServer *srv = NULL;
+
+    while (fgets (line, sizeof (line), fp))
+    {
+        gchar *trimmed = g_strstrip (line);
+
+        if (trimmed[0] == '#')
+        {
+            if (in_target && srv && g_ascii_strncasecmp (trimmed, "# RemotePath:", 13) == 0)
+                srv->remote_path = g_strdup (g_strstrip (trimmed + 13));
+            continue;
+        }
+
+        if (g_ascii_strncasecmp (trimmed, "Host ", 5) == 0)
+        {
+            if (in_target && srv)
+                break; /* Блок нужного хоста прочитан полностью */
+
+            gchar *host_alias = g_strstrip (trimmed + 5);
+            if (g_strcmp0 (host_alias, name) == 0)
+            {
+                in_target = TRUE;
+                srv = g_new0 (TweaksRemoteServer, 1);
+                srv->name = g_strdup (host_alias);
+                srv->type_label = g_strdup ("SFTP");
+                srv->is_rclone = FALSE;
+                srv->port = 22;
+            }
+            else
+            {
+                in_target = FALSE;
+            }
+            continue;
+        }
+
+        if (!in_target || !srv)
+            continue;
+
+        if (g_ascii_strncasecmp (trimmed, "HostName ", 9) == 0)
+        {
+            g_free (srv->host);
+            srv->host = g_strdup (g_strstrip (trimmed + 9));
+        }
+        else if (g_ascii_strncasecmp (trimmed, "User ", 5) == 0)
+        {
+            g_free (srv->user);
+            srv->user = g_strdup (g_strstrip (trimmed + 5));
+        }
+        else if (g_ascii_strncasecmp (trimmed, "Port ", 5) == 0)
+        {
+            srv->port = (guint) atoi (g_strstrip (trimmed + 5));
+        }
+    }
+    fclose (fp);
+
+    if (srv)
+    {
+        /* Если HostName или User не были явно заданы в блоке */
+        if (!srv->host || strlen (srv->host) == 0)
+            srv->host = g_strdup (srv->name);
+        if (!srv->user || strlen (srv->user) == 0)
+            srv->user = g_strdup (g_get_user_name ());
+        if (srv->port == 0)
+            srv->port = 22;
+    }
+
+    return srv;
+}

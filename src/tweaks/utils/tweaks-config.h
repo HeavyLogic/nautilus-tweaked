@@ -26,7 +26,8 @@ typedef struct {
     gchar   **remote_dirs;
     gchar    *emblem;
 
-    /* Rsync settings */
+    /* Remote / Rsync */
+    gboolean  rsync_compress_remote;
     gboolean  rsync_no_inc_recursive;
     char    **rsync_exclude;
 

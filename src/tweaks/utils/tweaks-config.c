@@ -115,6 +115,8 @@ static const gchar default_config_content[] =
     "emblem = globe\n\n"
     "# Pre-calculate total size for accurate rsync progress (true / false)\n"
     "rsync_no_inc_recursive = true\n\n"
+    "# Compress data during network rsync transfers (true / false)\n"
+    "rsync_compress_remote = true\n\n"
     "# Exclude directories and patterns from rsync\n"
     "rsync_exclude[] = \".git\"\n"
     "rsync_exclude[] = \".vscode\"\n\n"
@@ -208,6 +210,7 @@ tweaks_config_load (void)
     config->remote_dirs         = g_strsplit ("/mnt/Remote", ",", -1);
     config->debug               = FALSE;
     config->rsync_no_inc_recursive = TRUE;
+    config->rsync_compress_remote = TRUE;
 
     /* Правильный путь: ~/.config/nautilus/tweaks-config.ini */
     const gchar *config_dir = g_get_user_config_dir ();
@@ -265,6 +268,10 @@ tweaks_config_load (void)
 
         b = g_key_file_get_boolean (keyfile, "Remote", "rsync_no_inc_recursive", &err);
         if (!err) config->rsync_no_inc_recursive = b;
+        g_clear_error (&err);
+
+        b = g_key_file_get_boolean (keyfile, "Remote", "rsync_compress_remote", &err);
+        if (!err) config->rsync_compress_remote = b;
         g_clear_error (&err);
 
         gchar *rd = g_key_file_get_string (keyfile, "Remote", "remote_dirs", NULL);

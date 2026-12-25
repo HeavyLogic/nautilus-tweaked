@@ -82,6 +82,7 @@ void tweaks_remote_show_server_chooser (GtkWindow                   *parent,
                                         TweaksServerSelectedCallback callback,
                                         gpointer                     user_data);
 
+TweaksRemoteServer *tweaks_remote_get_server_by_name (const gchar *name);
 /* -------------------------------------------------------------------------- */
 /* SSH Command Execution & Options                                            */
 /* -------------------------------------------------------------------------- */

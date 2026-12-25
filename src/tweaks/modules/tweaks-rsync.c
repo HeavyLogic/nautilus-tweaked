@@ -242,7 +242,7 @@ read_rsync_stdout (RsyncJob *job)
 }
 
 /* -------------------------------------------------------------------------- */
-/* Dialog & Options                                                           */
+/* Dialog & Execution                                                         */
 /* -------------------------------------------------------------------------- */
 
 typedef struct {
@@ -261,7 +261,6 @@ typedef struct {
 
     GtkWidget *chk_delete;
     GtkWidget *chk_partial;
-    GtkWidget *chk_compress;
     GtkWidget *chk_exclude;
 } RsyncDialogWidgets;
 
@@ -276,8 +275,17 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     gboolean ignore_existing = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->radio_ignore));
     gboolean delete_extra = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_delete));
     gboolean partial = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_partial));
-    gboolean compress = gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_compress));
     gboolean exclude = (w->chk_exclude != NULL) && gtk_check_button_get_active (GTK_CHECK_BUTTON (w->chk_exclude));
+
+    gboolean is_same_server = (g_clipboard.remote_host != NULL &&
+                               w->dest_host != NULL &&
+                               g_strcmp0 (g_clipboard.remote_host, w->dest_host) == 0);
+
+    gboolean is_cross_server = (g_clipboard.remote_host != NULL &&
+                                w->dest_host != NULL &&
+                                g_strcmp0 (g_clipboard.remote_host, w->dest_host) != 0);
+
+    gboolean is_network = (g_clipboard.remote_host != NULL || w->dest_host != NULL) && !is_same_server;
 
     if (inherit_perms)
         g_ptr_array_add (args, g_strdup ("-rlt"));
@@ -290,7 +298,6 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
     if (w->cfg->rsync_no_inc_recursive)
         g_ptr_array_add (args, g_strdup ("--no-inc-recursive"));
 
-    /* Взаимоисключающий режим конфликтов файлов */
     if (update)
         g_ptr_array_add (args, g_strdup ("-u"));
     else if (ignore_existing)
@@ -300,7 +307,9 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
         g_ptr_array_add (args, g_strdup ("--delete"));
     if (partial)
         g_ptr_array_add (args, g_strdup ("--partial"));
-    if (compress)
+
+    /* Сетевое сжатие: автоматически из конфига */
+    if (is_network && w->cfg->rsync_compress_remote)
         g_ptr_array_add (args, g_strdup ("-z"));
 
     /* Шаблоны исключений */
@@ -357,26 +366,7 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
             g_ptr_array_add (args, g_strdup_printf ("--chown=%s:%s", target_user, target_group));
     }
 
-    gboolean is_same_server = (g_clipboard.remote_host != NULL &&
-                               w->dest_host != NULL &&
-                               g_strcmp0 (g_clipboard.remote_host, w->dest_host) == 0);
-
-    /* Источники */
-    for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
-    {
-        const gchar *src_path = (const gchar *) l->data;
-        if (g_clipboard.remote_host && !is_same_server)
-            g_ptr_array_add (args, g_strdup_printf ("%s:%s", g_clipboard.remote_host, src_path));
-        else
-            g_ptr_array_add (args, g_strdup (src_path));
-    }
-
-    /* Приемник */
-    if (w->dest_host && !is_same_server)
-        g_ptr_array_add (args, g_strdup_printf ("%s:%s/", w->dest_host, w->dest_path));
-    else
-        g_ptr_array_add (args, g_strdup_printf ("%s/", w->dest_path));
-
+    /* Формирование источников и приёмника в зависимости от сценария */
     g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
     );
@@ -385,7 +375,12 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
 
     if (is_same_server)
     {
-        /* Кейс 4: Копирование внутри одного сервера — запускаем rsync через SSH на самом сервере */
+        /* СЦЕНАРИЙ 4: Внутри одного сервера (ssh serverA "rsync local_src local_dest/") */
+        for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
+            g_ptr_array_add (args, g_strdup ((const gchar *) l->data));
+
+        g_ptr_array_add (args, g_strdup_printf ("%s/", w->dest_path));
+
         GString *remote_cmd = g_string_new (NULL);
         for (guint i = 0; i < args->len; i++)
         {
@@ -412,9 +407,84 @@ execute_rsync_transfer (RsyncDialogWidgets *w)
         proc = g_subprocess_launcher_spawnv (launcher, (const gchar * const *) ssh_args->pdata, &spawn_err);
         g_ptr_array_free (ssh_args, TRUE);
     }
+    else if (is_cross_server)
+    {
+        /* СЦЕНАРИЙ 5: С сервера А на сервер Б (ssh -A serverA "rsync ... user@hostB:dest/") */
+        TweaksRemoteServer *target_srv = tweaks_remote_get_server_by_name (w->dest_host);
+        if (!target_srv)
+        {
+            log_debug ("[RSYNC ERROR] Target server '%s' not found in configurations", w->dest_host);
+            g_ptr_array_free (args, TRUE);
+            return;
+        }
+
+        /* Настройка SSH-транспорта для rsync между серверами */
+        if (target_srv->port > 0 && target_srv->port != 22)
+        {
+            g_ptr_array_add (args, g_strdup ("-e"));
+            g_ptr_array_add (args, g_strdup_printf ("ssh -p %u -o StrictHostKeyChecking=accept-new", target_srv->port));
+        }
+        else
+        {
+            g_ptr_array_add (args, g_strdup ("-e"));
+            g_ptr_array_add (args, g_strdup ("ssh -o StrictHostKeyChecking=accept-new"));
+        }
+
+        /* Источники на сервере А */
+        for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
+            g_ptr_array_add (args, g_strdup ((const gchar *) l->data));
+
+        /* Приёмник на сервере Б с реальным IP/доменом */
+        g_ptr_array_add (args, g_strdup_printf ("%s@%s:%s/", target_srv->user, target_srv->host, w->dest_path));
+
+        tweaks_remote_server_free (target_srv);
+
+        /* Сборка удалённой команды rsync с экранированием всех токенов */
+        GString *remote_cmd = g_string_new (NULL);
+        for (guint i = 0; i < args->len; i++)
+        {
+            const gchar *token = (const gchar *) g_ptr_array_index (args, i);
+            g_autofree gchar *quoted_tok = g_shell_quote (token);
+            if (i > 0)
+                g_string_append_c (remote_cmd, ' ');
+            g_string_append (remote_cmd, quoted_tok);
+        }
+
+        /* Запуск на сервере А с пробросом SSH-агента (-A) */
+        GPtrArray *ssh_args = g_ptr_array_new_with_free_func (g_free);
+        g_ptr_array_add (ssh_args, g_strdup ("ssh"));
+        g_ptr_array_add (ssh_args, g_strdup ("-A"));
+        g_ptr_array_add (ssh_args, g_strdup ("-o"));
+        g_ptr_array_add (ssh_args, g_strdup ("BatchMode=yes"));
+        g_ptr_array_add (ssh_args, g_strdup ("-o"));
+        g_ptr_array_add (ssh_args, g_strdup ("StrictHostKeyChecking=accept-new"));
+        g_ptr_array_add (ssh_args, g_strdup (g_clipboard.remote_host));
+        g_ptr_array_add (ssh_args, g_string_free (remote_cmd, FALSE));
+        g_ptr_array_add (ssh_args, NULL);
+
+        g_autofree gchar *full_ssh_cmd = g_strjoinv (" ", (gchar **) ssh_args->pdata);
+        log_debug ("[RSYNC CROSS-SERVER EXEC] %s", full_ssh_cmd);
+
+        proc = g_subprocess_launcher_spawnv (launcher, (const gchar * const *) ssh_args->pdata, &spawn_err);
+        g_ptr_array_free (ssh_args, TRUE);
+    }
     else
     {
-        /* Кейсы 1-3: Локально или между ПК и сервером */
+        /* СЦЕНАРИИ 1-3: Локально или между ПК и сервером (локальный процесс rsync) */
+        for (GList *l = g_clipboard.paths; l != NULL; l = l->next)
+        {
+            const gchar *src_path = (const gchar *) l->data;
+            if (g_clipboard.remote_host)
+                g_ptr_array_add (args, g_strdup_printf ("%s:%s", g_clipboard.remote_host, src_path));
+            else
+                g_ptr_array_add (args, g_strdup (src_path));
+        }
+
+        if (w->dest_host)
+            g_ptr_array_add (args, g_strdup_printf ("%s:%s/", w->dest_host, w->dest_path));
+        else
+            g_ptr_array_add (args, g_strdup_printf ("%s/", w->dest_path));
+
         g_ptr_array_add (args, NULL);
 
         g_autofree gchar *full_cmd = g_strjoinv (" ", (gchar **) args->pdata);
@@ -552,16 +622,6 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_partial), TRUE);
     gtk_box_append (GTK_BOX (box), w->chk_partial);
 
-    /* Сетевое сжатие актуально только если данные реально текут по сети между разными машинами */
-    gboolean is_same_server = (g_clipboard.remote_host != NULL &&
-                               w->dest_host != NULL &&
-                               g_strcmp0 (g_clipboard.remote_host, w->dest_host) == 0);
-    gboolean is_network = (g_clipboard.remote_host != NULL || w->dest_host != NULL) && !is_same_server;
-
-    w->chk_compress = gtk_check_button_new_with_label (_("Compress data during network transfer (-z)"));
-    gtk_check_button_set_active (GTK_CHECK_BUTTON (w->chk_compress), is_network);
-    gtk_box_append (GTK_BOX (box), w->chk_compress);
-
     /* 3. Галочка Exclude с подсказкой шаблонов из конфига */
     if (w->cfg->rsync_exclude && w->cfg->rsync_exclude[0] != NULL)
     {
@@ -586,7 +646,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
         gtk_box_append (GTK_BOX (box), w->chk_exclude);
     }
 
-    /* Кнопки действий */
+    /* Кнопки действий с мнемониками для переводов */
     GtkWidget *btn_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign (btn_box, GTK_ALIGN_END);
     gtk_widget_set_margin_top (btn_box, 6);
@@ -602,7 +662,7 @@ tweaks_rsync_paste_show_dialog (GtkWindow *parent, GFile *target_location)
     gtk_box_append (GTK_BOX (btn_box), btn_paste);
     gtk_box_append (GTK_BOX (box), btn_box);
 
-    /* Очистка ресурсов при закрытии окна */
+    /* Очистка ресурсов */
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_object_unref), w->dest_loc);
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_path);
     g_signal_connect_swapped (w->dialog, "destroy", G_CALLBACK (g_free), w->dest_host);
